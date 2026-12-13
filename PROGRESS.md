@@ -13,3 +13,5 @@
 | 2026-12-13 | T-007(追加) | Sonnet | 1 | completed | ワーカーの未コミット修正が漏れていたため追加コミットを再マージ。統合ブランチで220件・build合格を再確認 |
 | 2026-12-13 | T-008 | Sonnet | 1,2 | needs-human-review | test227件・build合格。第2段階：親で / を 375px(iframe)・1280px で確認、はみ出し・崩れなし（Chrome headless。内蔵ブラウザ無し）。子の見た目は未撮影（子切替・タブ構成は shell.test で検証済み）。人間確認：npm run dev で / を開き、メンバー切替で親子の違いを見る |
 | 2026-12-13 | T-012 | Sonnet | 1,2 | needs-human-review | month 5件・全体232件・build合格。親/子とも375pxで確認、崩れなし（データは seed のみで金額0円。金額入りの見た目は人間確認）。T-005 の「支払い済み」仮定は spec 4.2 と矛盾なしと報告 |
+| 2026-12-13 | T-010 | Sonnet | 1,2 | needs-human-review | admin 合格・全体237件。許可のうえ shell.test.tsx の2箇所（管理プレースホルダー検査→group 検査）と index.css（lg 以上で .app-shell:has(.admin-wide) を64rem）を変更。375/1280px 確認、2カラム成立。データは空（承認待ち0件）の状態のみ確認 |
+| 2026-12-13 | T-009 | Sonnet | 1,2 | needs-human-review | today 合格・全体252件。許可のうえ shell.test.tsx の今日プレースホルダー待ちを aria-current 判定に変更。親/子とも375pxで確認、崩れなし（記録後の状態は人間確認） |
