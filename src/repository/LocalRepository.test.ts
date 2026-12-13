@@ -376,7 +376,7 @@ describe('依頼', () => {
   const REQUEST = { title: 'お風呂掃除', rewardYen: 100 }
 
   it('子は依頼を作れない', async () => {
-    await expectCode(fx.as(CHILD_A).createRequest(REQUEST), 'forbidden')
+    await expectCode(fx.as(CHILD_A).createRequest(REQUEST), 'not_parent')
   })
 
   it('不正な報酬・担当は拒否される', async () => {
