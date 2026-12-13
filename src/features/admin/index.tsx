@@ -29,7 +29,7 @@ export function AdminScreen() {
   const pendingCount = snapshot.logs.filter((log) => log.status === 'pending').length
 
   return (
-    <div className="grid gap-3">
+    <div className="admin-wide grid gap-3">
       <div role="group" aria-label="管理メニュー" className="flex gap-1">
         {SEGMENTS.map(({ id, label }) => (
           <button

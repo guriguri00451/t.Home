@@ -38,3 +38,8 @@ body { margin: 0; background: #f5f5f4; color: #1c1917; }
   background: #fff; border-top: 1px solid #e7e5e4;
 }
 .tab-button { min-height: var(--tap-height); }
+
+/* 管理画面だけ PC 幅で広げて2カラムを成立させる。スマホ幅は変えない */
+@media (min-width: 1024px) {
+  .app-shell:has(.admin-wide) { max-width: 64rem; }
+}
