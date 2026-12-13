@@ -76,7 +76,7 @@ describe('shell', () => {
     renderApp()
     await expectTodayTabActive()
     await user.click(screen.getByRole('button', { name: '履歴' }))
-    expect(screen.getByText('履歴（準備中）')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: '履歴' })).toHaveAttribute('aria-current', 'page'))
   })
 
   it('デモモード表示が出る', async () => {
