@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findDuplicateLog, isMemberMonthPaid, prepareLogInsert, type PrepareLogInput } from './logRules'
+import { LogRuleError, findDuplicateLog, isMemberMonthPaid, prepareLogInsert, reviewChoreLog, type PrepareLogInput } from './logRules'
 import type { Chore, Household, Log, Member, Payout, Request } from './types'
 
 const TODAY = '2026-12-13'
@@ -187,5 +187,38 @@ describe('支払い済みロック', () => {
 
   it('isMemberMonthPaid は渡した member の月で判定する', () => {
     expect(isMemberMonthPaid([payout('c1', '2026-12-01')], 'c1', TODAY)).toBe(true)
+  })
+})
+
+describe('reviewChoreLog', () => {
+  const pending = existingLog({ status: 'pending', reviewed_by: null, reviewed_at: null })
+
+  it('親が承認すると approved になり reviewed_by / reviewed_at が入る', () => {
+    expect(reviewChoreLog(pending, parent, { type: 'approve' }, NOW)).toMatchObject({
+      status: 'approved', reviewed_by: 'p1', reviewed_at: NOW,
+    })
+  })
+
+  it('親が却下すると rejected になり理由が入る', () => {
+    expect(reviewChoreLog(pending, parent, { type: 'reject', reason: 'やってない' }, NOW)).toMatchObject({
+      status: 'rejected', reject_reason: 'やってない',
+    })
+  })
+
+  it('子は承認も却下もできない（forbidden）', () => {
+    expect(() => reviewChoreLog(pending, child1, { type: 'approve' }, NOW)).toThrow(LogRuleError)
+    expect(() => reviewChoreLog(pending, child1, { type: 'approve' }, NOW)).toThrowError(expect.objectContaining({ code: 'forbidden' }))
+  })
+
+  it('確認待ち以外は invalid_status', () => {
+    const approved = existingLog({ status: 'approved' })
+    expect(() => reviewChoreLog(approved, parent, { type: 'approve' }, NOW)).toThrowError(
+      expect.objectContaining({ code: 'invalid_status' }),
+    )
+  })
+
+  it('元の log を書き換えない', () => {
+    reviewChoreLog(pending, parent, { type: 'approve' }, NOW)
+    expect(pending.status).toBe('pending')
   })
 })

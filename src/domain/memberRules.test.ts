@@ -4,6 +4,7 @@ import {
   applyChoreUpdate,
   applyMemberUpdate,
   buildNewChore,
+  buildNewMember,
   canChangeChoreAmount,
 } from './memberRules'
 import type { Chore, Member } from './types'
@@ -202,5 +203,31 @@ describe('canChangeChoreAmount', () => {
   it('親は true、子は false', () => {
     expect(canChangeChoreAmount(parent)).toBe(true)
     expect(canChangeChoreAmount(child)).toBe(false)
+  })
+})
+
+describe('buildNewMember', () => {
+  const input = { id: 'new', name: ' ひなた ', color: '#a1b2c3', emoji: '🐰', role: 'child' as const, sort_order: 3 }
+
+  it('親は未招待（user_id null）・有効なメンバーを追加できる', () => {
+    expect(buildNewMember(parent, input)).toEqual({
+      id: 'new', household_id: 'h1', user_id: null, role: 'child', name: 'ひなた',
+      color: '#a1b2c3', emoji: '🐰', sort_order: 3, is_active: true,
+    })
+  })
+
+  it('子は追加できない', () => {
+    expect(() => buildNewMember(child, input)).toThrowError(expect.objectContaining({ code: 'not_parent' }))
+  })
+
+  it.each([
+    ['空の名前', { name: '  ' }],
+    ['不正な色', { color: 'red' }],
+    ['空の絵文字', { emoji: '' }],
+    ['不正なロール', { role: 'admin' as never }],
+  ])('%s は invalid_member', (_label, override) => {
+    expect(() => buildNewMember(parent, { ...input, ...override })).toThrowError(
+      expect.objectContaining({ code: 'invalid_member' }),
+    )
   })
 })
