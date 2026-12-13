@@ -11,7 +11,11 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      // アイコンは後続タスクで追加する。今は manifest のみ
+      // アプリシェル（html/js/css/アイコン）を precache してオフラインでも起動できるようにする。
+      // SPA でルーターが無いので、ナビゲーションは index.html にフォールバックする（workbox 既定）
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+      },
       manifest: {
         name: APP_NAME,
         short_name: APP_NAME,
@@ -19,8 +23,14 @@ export default defineConfig({
         scope: '/',
         display: 'standalone',
         lang: 'ja',
-        theme_color: '#ffffff',
+        theme_color: '#2f855a',
         background_color: '#ffffff',
+        icons: [
+          { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          // maskable は 'any' と兼用にせず専用ファイルにする（兼用だと切り抜かれて見栄えが崩れる）
+          { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
       },
     }),
   ],
