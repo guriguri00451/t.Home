@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from './App'
 import { createRepository, SEED_CHILD_IDS, SEED_PARENT_ID } from './repository'
@@ -29,11 +29,15 @@ function setup() {
 
 const tabNames = () => within(screen.getByRole('navigation', { name: 'メインメニュー' })).getAllByRole('button').map((b) => b.textContent)
 
+// 今日画面の中身（プレースホルダー文言）に依存せず、今日タブが選択されていることで判定する
+const expectTodayTabActive = () =>
+  waitFor(() => expect(screen.getByRole('button', { name: '今日' })).toHaveAttribute('aria-current', 'page'))
+
 describe('shell', () => {
   it('親は承認待ちが0件なら今日タブから始まる', async () => {
     const { renderApp } = setup()
     renderApp()
-    expect(await screen.findByText('今日（準備中）')).toBeInTheDocument()
+    await expectTodayTabActive()
     expect(screen.getByRole('button', { name: '今日' })).toHaveAttribute('aria-current', 'page')
   })
 
@@ -48,7 +52,7 @@ describe('shell', () => {
   it('親には管理タブを含む5タブ、子には管理を除く4タブが出る', async () => {
     const { renderApp } = setup()
     renderApp()
-    await screen.findByText('今日（準備中）')
+    await expectTodayTabActive()
     expect(tabNames()).toEqual(['管理', '今日', '今月', '履歴', '設定'])
   })
 
@@ -61,7 +65,7 @@ describe('shell', () => {
 
     await user.selectOptions(screen.getByLabelText('操作するメンバー'), SEED_CHILD_IDS[0])
 
-    expect(await screen.findByText('今日（準備中）')).toBeInTheDocument()
+    await expectTodayTabActive()
     expect(tabNames()).toEqual(['今日', '今月', '履歴', '設定'])
     expect(screen.queryByLabelText(/承認待ち/)).not.toBeInTheDocument()
   })
@@ -70,7 +74,7 @@ describe('shell', () => {
     const user = userEvent.setup()
     const { renderApp } = setup()
     renderApp()
-    await screen.findByText('今日（準備中）')
+    await expectTodayTabActive()
     await user.click(screen.getByRole('button', { name: '履歴' }))
     expect(screen.getByText('履歴（準備中）')).toBeInTheDocument()
   })
@@ -84,7 +88,7 @@ describe('shell', () => {
   it('記録されて通知が来るとバッジが再取得で更新される', async () => {
     const { renderApp, factory } = setup()
     renderApp()
-    await screen.findByText('今日（準備中）')
+    await expectTodayTabActive()
     expect(screen.queryByLabelText(/承認待ち/)).not.toBeInTheDocument()
 
     await factory(SEED_CHILD_IDS[1]).recordLog({ choreId: 'chore-family-1' })
