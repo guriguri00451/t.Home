@@ -10,3 +10,4 @@
 | 2026-12-13 | T-005 | Sonnet | 1 | completed | summary 17件合格。仮定：依頼経由ログは金額のみ計上し回数に数えない／サマリーの「支払い済み」は稼いだ全員に payout がある場合のみ（spec は単位を明記せず）。T-012 実装時に確認 |
 | 2026-12-13 | T-006 | Sonnet | 1 | completed | memberRules 31件・全体122件・build合格 |
 | 2026-12-13 | T-007 | Sonnet | 1 | completed | 初回で repository 67件合格。差し戻し1回（Repository 内の判定3つを domain 化＋addMember 追加）→ 全体220件・build合格。テスト期待コード forbidden→not_parent は拒否検証を維持した変更で許容。SUPABASE 環境変数があっても警告して Local で起動（仕様どおりスコープ外） |
+| 2026-12-13 | T-007(追加) | Sonnet | 1 | completed | ワーカーの未コミット修正が漏れていたため追加コミットを再マージ。統合ブランチで220件・build合格を再確認 |
