@@ -140,6 +140,6 @@ describe('管理画面 セグメント', () => {
     const group = await screen.findByRole('group', { name: '管理メニュー' })
     expect(within(group).getAllByRole('button')).toHaveLength(4)
     await userEvent.click(within(group).getByRole('button', { name: '支払い' }))
-    expect(screen.getByText('支払い（準備中）')).toBeInTheDocument()
+    expect(within(group).getByRole('button', { name: '支払い' })).toHaveAttribute('aria-pressed', 'true')
   })
 })
