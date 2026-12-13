@@ -11,3 +11,4 @@
 | 2026-12-13 | T-006 | Sonnet | 1 | completed | memberRules 31件・全体122件・build合格 |
 | 2026-12-13 | T-007 | Sonnet | 1 | completed | 初回で repository 67件合格。差し戻し1回（Repository 内の判定3つを domain 化＋addMember 追加）→ 全体220件・build合格。テスト期待コード forbidden→not_parent は拒否検証を維持した変更で許容。SUPABASE 環境変数があっても警告して Local で起動（仕様どおりスコープ外） |
 | 2026-12-13 | T-007(追加) | Sonnet | 1 | completed | ワーカーの未コミット修正が漏れていたため追加コミットを再マージ。統合ブランチで220件・build合格を再確認 |
+| 2026-12-13 | T-008 | Sonnet | 1,2 | needs-human-review | test227件・build合格。第2段階：親で / を 375px(iframe)・1280px で確認、はみ出し・崩れなし（Chrome headless。内蔵ブラウザ無し）。子の見た目は未撮影（子切替・タブ構成は shell.test で検証済み）。人間確認：npm run dev で / を開き、メンバー切替で親子の違いを見る |
