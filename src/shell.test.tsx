@@ -41,7 +41,7 @@ describe('shell', () => {
     const { renderApp, seedPending } = setup()
     await seedPending(2)
     renderApp()
-    expect(await screen.findByText('管理（準備中）')).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: '管理メニュー' })).toBeInTheDocument()
     expect(screen.getByLabelText('承認待ち 2件')).toHaveTextContent('2')
   })
 
@@ -57,7 +57,7 @@ describe('shell', () => {
     const { renderApp, seedPending } = setup()
     await seedPending(1)
     renderApp()
-    await screen.findByText('管理（準備中）')
+    await screen.findByRole('group', { name: '管理メニュー' })
 
     await user.selectOptions(screen.getByLabelText('操作するメンバー'), SEED_CHILD_IDS[0])
 
