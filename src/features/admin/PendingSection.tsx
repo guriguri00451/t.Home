@@ -1,3 +1,5 @@
+import { Ban, Check, CheckCheck, X } from 'lucide-react'
+import { IconButton } from '../../components/IconButton'
 import { useState } from 'react'
 import { useRepository } from '../../hooks'
 import type { Snapshot } from '../../repository'
@@ -74,21 +76,13 @@ export function PendingSection({ snapshot }: { snapshot: Snapshot }) {
                         className="min-w-0 flex-1 rounded border border-neutral-300 px-2"
                         style={{ minHeight: 'var(--tap-height)' }}
                       />
-                      <button type="button" disabled={isBusy} onClick={() => void reject(log.id)} className="rounded bg-red-700 px-3 text-white" style={{ minHeight: 'var(--tap-height)' }}>
-                        却下する
-                      </button>
-                      <button type="button" onClick={() => setRejectingId(null)} className="rounded border border-neutral-300 px-3" style={{ minHeight: 'var(--tap-height)' }}>
-                        やめる
-                      </button>
+                      <IconButton icon={Ban} label="却下する" disabled={isBusy} onClick={() => void reject(log.id)} className="rounded bg-red-700 px-3 text-white" style={{ minHeight: 'var(--tap-height)' }} />
+                      <IconButton icon={X} label="やめる" onClick={() => setRejectingId(null)} className="rounded border border-neutral-300 px-3" style={{ minHeight: 'var(--tap-height)' }} />
                     </div>
                   ) : (
                     <div className="mt-2 flex gap-2">
-                      <button type="button" disabled={isBusy} onClick={() => void run(() => repository.approveLog(log.id))} className="rounded bg-[var(--accent)] px-3 font-bold text-white" style={{ minHeight: 'var(--tap-height)' }}>
-                        承認
-                      </button>
-                      <button type="button" onClick={() => { setRejectingId(log.id); setReason('') }} className="rounded border border-neutral-300 px-3" style={{ minHeight: 'var(--tap-height)' }}>
-                        却下
-                      </button>
+                      <IconButton icon={Check} label="承認" disabled={isBusy} onClick={() => void run(() => repository.approveLog(log.id))} className="rounded bg-[var(--accent)] px-4 font-bold text-white" style={{ minHeight: 'var(--tap-height)' }} />
+                      <IconButton icon={X} label="却下" onClick={() => { setRejectingId(log.id); setReason('') }} className="rounded border border-neutral-300 px-4 text-red-700" style={{ minHeight: 'var(--tap-height)' }} />
                     </div>
                   )}
                 </li>
@@ -100,15 +94,14 @@ export function PendingSection({ snapshot }: { snapshot: Snapshot }) {
 
       <aside className="h-fit rounded border border-neutral-200 p-3">
         <p className="text-sm">承認待ち {pendingLogs.length}件 ・ 合計 {formatYen(totalYen)}</p>
-        <button
-          type="button"
+        <IconButton
+          icon={CheckCheck}
+          label="まとめて承認"
           disabled={pendingLogs.length === 0}
           onClick={() => setIsBulkOpen(true)}
           className="mt-2 w-full rounded bg-[var(--accent)] font-bold text-white disabled:opacity-40"
           style={{ minHeight: 'var(--tap-height)' }}
-        >
-          まとめて承認
-        </button>
+        />
       </aside>
 
       {isBulkOpen && (

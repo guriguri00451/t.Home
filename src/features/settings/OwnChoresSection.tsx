@@ -1,3 +1,5 @@
+import { Check, Pause, Play, Plus, User } from 'lucide-react'
+import { IconButton, IconHeading } from '../../components/IconButton'
 import { useState } from 'react'
 import { PERSONAL_CHORE_AMOUNT_YEN } from '../../domain/memberRules'
 import type { Chore } from '../../domain/types'
@@ -16,7 +18,7 @@ export function OwnChoresSection({ chores, isBusy, onAdd, onEdit, onSetActive }:
 
   return (
     <section aria-label="自分の家事" className="space-y-2">
-      <h2 className="text-base font-bold">自分の家事</h2>
+      <IconHeading icon={User}>自分の家事</IconHeading>
       <p className="text-xs text-neutral-600">金額は変えられないよ。変えたいときは親に頼んでね。</p>
       <ul className="space-y-2">
         {chores.map((chore) => (
@@ -49,14 +51,14 @@ export function OwnChoresSection({ chores, isBusy, onAdd, onEdit, onSetActive }:
           />
         </div>
         <p className="text-xs text-neutral-600">追加した家事は {PERSONAL_CHORE_AMOUNT_YEN}円 になるよ</p>
-        <button
+        <IconButton
           type="submit"
+          icon={Plus}
+          label="家事を追加"
           disabled={isBusy || newName.trim() === ''}
           className="rounded-lg px-4 font-bold text-white disabled:opacity-50"
-          style={{ minHeight: 44, background: 'var(--accent)' }}
-        >
-          家事を追加
-        </button>
+          style={{ minHeight: 44, minWidth: 56, background: 'var(--accent)' }}
+        />
       </form>
     </section>
   )
@@ -99,24 +101,22 @@ function OwnChoreRow({
         {!chore.is_active && '（お休み中）'}
       </p>
       <div className="flex gap-2">
-        <button
-          type="button"
+        <IconButton
+          icon={Check}
+          label={`${chore.name}を保存`}
           disabled={isBusy}
           onClick={() => onEdit(chore.id, { name, icon })}
-          className="rounded-lg px-3 font-bold text-white disabled:opacity-50"
+          className="rounded-lg px-4 font-bold text-white disabled:opacity-50"
           style={{ minHeight: 44, background: 'var(--accent)' }}
-        >
-          {chore.name}を保存
-        </button>
-        <button
-          type="button"
+        />
+        <IconButton
+          icon={chore.is_active ? Pause : Play}
+          label={chore.is_active ? `${chore.name}をお休みにする` : `${chore.name}を再開する`}
           disabled={isBusy}
           onClick={() => onSetActive(chore.id, !chore.is_active)}
-          className="rounded-lg border border-neutral-400 bg-white px-3 text-sm"
+          className="rounded-lg border border-neutral-400 bg-white px-4"
           style={{ minHeight: 44 }}
-        >
-          {chore.is_active ? `${chore.name}をお休みにする` : `${chore.name}を再開する`}
-        </button>
+        />
       </div>
     </li>
   )

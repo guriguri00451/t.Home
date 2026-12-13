@@ -1,3 +1,5 @@
+import { ArrowDown, ArrowUp, Check, Eye, EyeOff, Pencil, Plus, X } from 'lucide-react'
+import { IconButton } from '../../components/IconButton'
 import { useState } from 'react'
 import { useRepository } from '../../hooks'
 import type { Snapshot } from '../../repository'
@@ -116,8 +118,8 @@ export function ChoresSection({ snapshot }: { snapshot: Snapshot }) {
                           <input aria-label="金額（円）" type="number" inputMode="numeric" min={0} value={draft.amount} onChange={(e) => setDraft({ ...draft, amount: e.target.value })} className={`${inputClass} w-28`} style={BUTTON_HEIGHT} />
                         </label>
                         <div className="flex gap-2">
-                          <button type="button" disabled={isBusy} onClick={() => void saveEdit(chore)} className="rounded bg-[var(--accent)] px-3 font-bold text-white disabled:opacity-50" style={BUTTON_HEIGHT}>保存</button>
-                          <button type="button" onClick={() => setEditingId(null)} className={SMALL_BUTTON} style={BUTTON_HEIGHT}>やめる</button>
+                          <IconButton icon={Check} label="保存" disabled={isBusy} onClick={() => void saveEdit(chore)} className="rounded bg-[var(--accent)] px-4 font-bold text-white disabled:opacity-50" style={BUTTON_HEIGHT} />
+                          <IconButton icon={X} label="やめる" onClick={() => setEditingId(null)} className={SMALL_BUTTON} style={BUTTON_HEIGHT} />
                         </div>
                       </div>
                     ) : (
@@ -127,12 +129,10 @@ export function ChoresSection({ snapshot }: { snapshot: Snapshot }) {
                           <span>{formatYen(chore.amount_yen)}</span>
                         </div>
                         <div className="flex flex-wrap gap-2">
-                          <button type="button" onClick={() => startEdit(chore)} className={SMALL_BUTTON} style={BUTTON_HEIGHT}>編集</button>
-                          <button type="button" disabled={isBusy} onClick={() => void run(() => repository.updateChore(chore.id, { is_active: !chore.is_active }))} className={SMALL_BUTTON} style={BUTTON_HEIGHT}>
-                            {chore.is_active ? '無効にする' : '有効にする'}
-                          </button>
-                          <button type="button" aria-label={`${chore.name}を上へ`} disabled={isBusy || index === 0} onClick={() => void move(siblings, index, -1)} className={SMALL_BUTTON} style={BUTTON_HEIGHT}>↑</button>
-                          <button type="button" aria-label={`${chore.name}を下へ`} disabled={isBusy || index === siblings.length - 1} onClick={() => void move(siblings, index, 1)} className={SMALL_BUTTON} style={BUTTON_HEIGHT}>↓</button>
+                          <IconButton icon={Pencil} label="編集" onClick={() => startEdit(chore)} className={SMALL_BUTTON} style={BUTTON_HEIGHT} />
+                          <IconButton icon={chore.is_active ? EyeOff : Eye} label={chore.is_active ? '無効にする' : '有効にする'} disabled={isBusy} onClick={() => void run(() => repository.updateChore(chore.id, { is_active: !chore.is_active }))} className={SMALL_BUTTON} style={BUTTON_HEIGHT} />
+                          <IconButton icon={ArrowUp} label={`${chore.name}を上へ`} disabled={isBusy || index === 0} onClick={() => void move(siblings, index, -1)} className={SMALL_BUTTON} style={BUTTON_HEIGHT} />
+                          <IconButton icon={ArrowDown} label={`${chore.name}を下へ`} disabled={isBusy || index === siblings.length - 1} onClick={() => void move(siblings, index, 1)} className={SMALL_BUTTON} style={BUTTON_HEIGHT} />
                         </div>
                       </div>
                     )}
@@ -158,9 +158,7 @@ export function ChoresSection({ snapshot }: { snapshot: Snapshot }) {
           </select>
           <input aria-label="新しい家事の金額（円）" type="number" inputMode="numeric" min={0} placeholder="金額（空欄で標準）" value={newDraft.amount} onChange={(e) => setNewDraft({ ...newDraft, amount: e.target.value })} className={`${inputClass} w-40`} style={BUTTON_HEIGHT} />
         </div>
-        <button type="button" disabled={isBusy || newDraft.name.trim() === ''} onClick={() => void addChore()} className="rounded bg-[var(--accent)] font-bold text-white disabled:opacity-40" style={BUTTON_HEIGHT}>
-          追加
-        </button>
+        <IconButton icon={Plus} label="追加" disabled={isBusy || newDraft.name.trim() === ''} onClick={() => void addChore()} className="rounded bg-[var(--accent)] font-bold text-white disabled:opacity-40" style={BUTTON_HEIGHT} />
       </section>
     </div>
   )

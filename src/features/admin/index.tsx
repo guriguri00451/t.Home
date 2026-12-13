@@ -1,3 +1,6 @@
+import { Inbox, ListChecks, Megaphone, Wallet } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
+import { IconLabel } from '../../components/IconButton'
 import { useState } from 'react'
 import { useSnapshot } from '../../hooks'
 import { ChoresSection } from './ChoresSection'
@@ -7,11 +10,11 @@ import { RequestsSection } from './RequestsSection'
 
 type SegmentId = 'pending' | 'requests' | 'payments' | 'chores'
 
-const SEGMENTS: { id: SegmentId; label: string }[] = [
-  { id: 'pending', label: '承認待ち' },
-  { id: 'requests', label: 'お願い' },
-  { id: 'payments', label: '支払い' },
-  { id: 'chores', label: '家事と金額' },
+const SEGMENTS: { id: SegmentId; label: string; icon: LucideIcon }[] = [
+  { id: 'pending', label: '承認待ち', icon: Inbox },
+  { id: 'requests', label: 'お願い', icon: Megaphone },
+  { id: 'payments', label: '支払い', icon: Wallet },
+  { id: 'chores', label: '家事と金額', icon: ListChecks },
 ]
 
 export function AdminScreen() {
@@ -31,17 +34,20 @@ export function AdminScreen() {
   return (
     <div className="admin-wide grid gap-3">
       <div role="group" aria-label="管理メニュー" className="flex gap-1">
-        {SEGMENTS.map(({ id, label }) => (
+        {SEGMENTS.map(({ id, label, icon }) => (
           <button
             key={id}
             type="button"
+            title={label}
             aria-pressed={segment === id}
             onClick={() => setSegment(id)}
-            className={`flex-1 rounded px-1 text-sm ${segment === id ? 'bg-[var(--accent)] font-bold text-white' : 'border border-neutral-300'}`}
+            className={`flex flex-1 items-center justify-center gap-1 rounded px-1 text-sm ${segment === id ? 'bg-[var(--accent)] font-bold text-white' : 'border border-neutral-300'}`}
             style={{ minHeight: 'var(--tap-height)' }}
           >
-            {label}
-            {id === 'pending' && pendingCount > 0 && ` (${pendingCount})`}
+            <IconLabel icon={icon} label={label} size={22} />
+            {id === 'pending' && pendingCount > 0 && (
+              <span className="rounded-full bg-red-600 px-1.5 text-xs font-bold text-white">{pendingCount}</span>
+            )}
           </button>
         ))}
       </div>

@@ -1,3 +1,5 @@
+import { Hourglass, Undo2, User, Users } from 'lucide-react'
+import { IconButton, IconHeading } from '../../components/IconButton'
 import { useState } from 'react'
 import { canReport } from '../../domain/requests'
 import { summarizeMonth } from '../../domain/summary'
@@ -161,35 +163,34 @@ function TodayBody({ snapshot, today }: { snapshot: Snapshot; today: DateString 
       )}
 
       <section aria-label="家族の家事" className="space-y-2" style={{ gap: 'var(--page-gap)' }}>
-        <h2 className="text-base font-bold">家族の家事</h2>
+        <IconHeading icon={Users}>家族の家事</IconHeading>
         {familyChores.map(renderCard)}
       </section>
 
       {ownChores.length > 0 && (
         <section aria-label="自分の家事" className="space-y-2">
-          <h2 className="text-base font-bold">自分の家事</h2>
+          <IconHeading icon={User}>自分の家事</IconHeading>
           {ownChores.map(renderCard)}
         </section>
       )}
 
       {olderPendingLogs.length > 0 && (
         <section aria-label="前の日の確認待ち" className="space-y-2">
-          <h2 className="text-base font-bold">前の日の確認待ち</h2>
+          <IconHeading icon={Hourglass}>前の日の確認待ち</IconHeading>
           {olderPendingLogs.map((log) => (
             <div key={log.id} className="flex items-center gap-3 rounded-2xl bg-neutral-100 p-3">
               <div className="flex-1">
                 <p className="font-bold text-neutral-700">{choreNamesById.get(log.chore_id ?? '') ?? '家事'}</p>
                 <p className="text-sm text-amber-800">{log.log_date.slice(5).replace('-', '/')} ・ 確認待ち {formatYen(log.amount_yen)}</p>
               </div>
-              <button
-                type="button"
+              <IconButton
+                icon={Undo2}
+                label="取り消す"
                 disabled={isBusy}
                 onClick={() => void cancelLog(log.id)}
-                className="rounded-lg border border-neutral-400 bg-white px-3 text-sm"
-                style={{ minHeight: 44 }}
-              >
-                取り消す
-              </button>
+                className="rounded-lg border border-neutral-400 bg-white px-3"
+                style={{ minHeight: 44, minWidth: 44 }}
+              />
             </div>
           ))}
         </section>

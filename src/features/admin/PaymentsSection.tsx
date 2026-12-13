@@ -1,3 +1,5 @@
+import { HandCoins, Undo2 } from 'lucide-react'
+import { IconButton } from '../../components/IconButton'
 import { useState } from 'react'
 import { useRepository } from '../../hooks'
 import type { PendingResolution, Snapshot } from '../../repository'
@@ -108,25 +110,23 @@ export function PaymentsSection({ snapshot }: { snapshot: Snapshot }) {
                   <p className="text-sm">
                     支払い済み ・ {formatPaidAt(payout.paid_at)} ・ {memberOf(payout.paid_by)?.name ?? '（不明）'}
                   </p>
-                  <button
-                    type="button"
+                  <IconButton
+                    icon={Undo2}
+                    label="支払いを取り消す"
                     onClick={() => setDialog({ type: 'cancel', memberId: item.memberId })}
                     className="rounded border border-neutral-300 px-3"
                     style={BUTTON_HEIGHT}
-                  >
-                    支払いを取り消す
-                  </button>
+                  />
                 </div>
               ) : (
-                <button
-                  type="button"
+                <IconButton
+                  icon={HandCoins}
+                  label="支払い済みにする"
                   disabled={isBusy}
                   onClick={() => (item.pendingCount > 0 ? setDialog({ type: 'pending', memberId: item.memberId }) : void markPaid(item.memberId))}
                   className="mt-2 w-full rounded bg-[var(--accent)] font-bold text-white disabled:opacity-50"
                   style={BUTTON_HEIGHT}
-                >
-                  支払い済みにする
-                </button>
+                />
               )}
             </li>
           )

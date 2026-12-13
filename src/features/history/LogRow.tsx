@@ -1,3 +1,5 @@
+import { Check, Undo2, X } from 'lucide-react'
+import { IconButton } from '../../components/IconButton'
 import { useState } from 'react'
 import { isMemberMonthPaid } from '../../domain/logRules'
 import type { Chore, Log, Member, Payout, Request } from '../../domain/types'
@@ -64,15 +66,14 @@ export function LogRow({ log, actor, member, chore, request, payouts }: Props) {
 
       {canCancel && !isAskingReason && (
         <div className="mt-2">
-          <button
-            type="button"
+          <IconButton
+            icon={Undo2}
+            label="取り消す"
             className="rounded border px-3 disabled:opacity-40"
             style={{ minHeight: 'var(--tap-height)' }}
             disabled={isPaidLocked}
             onClick={onCancelClick}
-          >
-            取り消す
-          </button>
+          />
           {isPaidLocked && <p className="mt-1 text-xs text-neutral-600">{PAID_LOCK_REASON}</p>}
         </div>
       )}
@@ -84,12 +85,8 @@ export function LogRow({ log, actor, member, chore, request, payouts }: Props) {
             <input className="w-full rounded border px-2" style={{ minHeight: 'var(--tap-height)' }} value={reason} onChange={(event) => setReason(event.target.value)} />
           </label>
           <div className="flex gap-2">
-            <button type="button" className="flex-1 rounded border" style={{ minHeight: 'var(--tap-height)' }} onClick={() => setIsAskingReason(false)}>
-              やめる
-            </button>
-            <button type="button" className="flex-1 rounded font-bold text-white" style={{ minHeight: 'var(--tap-height)', background: 'var(--accent)' }} onClick={() => void cancel()}>
-              取り消しを確定
-            </button>
+            <IconButton icon={X} label="やめる" className="flex-1 rounded border" style={{ minHeight: 'var(--tap-height)' }} onClick={() => setIsAskingReason(false)} />
+            <IconButton icon={Check} label="取り消しを確定" className="flex-1 rounded font-bold text-white" style={{ minHeight: 'var(--tap-height)', background: 'var(--accent)' }} onClick={() => void cancel()} />
           </div>
         </div>
       )}

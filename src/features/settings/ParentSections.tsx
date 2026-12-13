@@ -1,3 +1,5 @@
+import { ListChecks, ShieldCheck, UserPlus, Users } from 'lucide-react'
+import { IconButton, IconHeading } from '../../components/IconButton'
 import { useState } from 'react'
 import type { Household, Member } from '../../domain/types'
 import { MemberForm } from './MemberForm'
@@ -26,7 +28,7 @@ export function ParentSections({ household, members, isBusy, onSaveMember, onAdd
   return (
     <>
       <section aria-label="承認制" className="space-y-2">
-        <h2 className="text-base font-bold">承認制</h2>
+        <IconHeading icon={ShieldCheck}>承認制</IconHeading>
         <label className="flex items-center gap-3 rounded-2xl bg-white p-3">
           <input
             type="checkbox"
@@ -40,14 +42,14 @@ export function ParentSections({ household, members, isBusy, onSaveMember, onAdd
       </section>
 
       <section aria-label="家事の管理" className="space-y-1">
-        <h2 className="text-base font-bold">家事の管理</h2>
+        <IconHeading icon={ListChecks}>家事の管理</IconHeading>
         <p className="rounded-2xl bg-white p-3 text-sm">
           家族の家事の追加・金額の変更は、下の「管理」タブの「家事・金額」でやってね。
         </p>
       </section>
 
       <section aria-label="メンバー" className="space-y-2">
-        <h2 className="text-base font-bold">メンバー</h2>
+        <IconHeading icon={Users}>メンバー</IconHeading>
         {members.map((member) => (
           <MemberForm
             key={member.id}
@@ -100,14 +102,14 @@ export function ParentSections({ household, members, isBusy, onSaveMember, onAdd
               <option value="parent">親</option>
             </select>
           </div>
-          <button
+          <IconButton
             type="submit"
+            icon={UserPlus}
+            label="メンバーを追加"
             disabled={isBusy}
             className="rounded-lg px-4 font-bold text-white disabled:opacity-50"
-            style={{ minHeight: 44, background: 'var(--accent)' }}
-          >
-            メンバーを追加
-          </button>
+            style={{ minHeight: 44, minWidth: 56, background: 'var(--accent)' }}
+          />
         </form>
         <div className="rounded-2xl bg-white p-3">
           <button type="button" disabled className="rounded-lg border border-neutral-300 px-3 text-neutral-500" style={{ minHeight: 44 }}>

@@ -1,3 +1,5 @@
+import { Check } from 'lucide-react'
+import { IconButton } from '../../components/IconButton'
 import { useState } from 'react'
 import type { Member } from '../../domain/types'
 
@@ -80,14 +82,14 @@ export function MemberForm({ member, canEditIdentity, isBusy, onSave }: Props) {
           </select>
         </label>
       )}
-      <button
+      <IconButton
         type="submit"
+        icon={Check}
+        label={label('設定を保存')}
         disabled={isBusy}
         className="rounded-lg px-4 font-bold text-white disabled:opacity-50"
-        style={{ minHeight: 44, background: 'var(--accent)' }}
-      >
-        {label('設定を保存')}
-      </button>
+        style={{ minHeight: 44, minWidth: 56, background: 'var(--accent)' }}
+      />
     </form>
   )
 }

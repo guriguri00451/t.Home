@@ -1,3 +1,5 @@
+import { Undo2 } from 'lucide-react'
+import { IconButton } from '../../components/IconButton'
 import type { Chore, Log } from '../../domain/types'
 import { formatYen } from './format'
 
@@ -54,15 +56,14 @@ export function ChoreCard({ chore, log, rejectedLog, actorId, actorIsParent, rec
         <CardStatus log={log} isMine={isMine} actorIsParent={actorIsParent} recorderName={recorderName} />
       </div>
       {isMine && isPending && (
-        <button
-          type="button"
+        <IconButton
+          icon={Undo2}
+          label="取り消す"
           disabled={isBusy}
           onClick={() => onCancel(log.id)}
-          className="rounded-lg border border-neutral-400 bg-white px-3 text-sm"
-          style={{ minHeight: 44 }}
-        >
-          取り消す
-        </button>
+          className="rounded-lg border border-neutral-400 bg-white px-3"
+          style={{ minHeight: 44, minWidth: 44 }}
+        />
       )}
     </div>
   )

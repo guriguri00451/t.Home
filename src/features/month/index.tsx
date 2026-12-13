@@ -1,3 +1,5 @@
+import { ChevronLeft, ChevronRight, ClipboardCopy } from 'lucide-react'
+import { IconButton } from '../../components/IconButton'
 import { useMemo, useState } from 'react'
 import { buildSummaryText, summarizeMonth } from '../../domain/summary'
 import type { RankedMemberSummary } from '../../domain/summary'
@@ -49,19 +51,16 @@ export function MonthScreen() {
   return (
     <div className="flex flex-col" style={{ gap: 'var(--page-gap)' }}>
       <nav className="flex items-center justify-between" aria-label="月の切り替え">
-        <button type="button" className="rounded border px-3" style={{ minHeight: 'var(--tap-height)' }} onClick={() => changeMonth(-1)}>
-          ← 前月
-        </button>
+        <IconButton icon={ChevronLeft} label="前月" className="rounded border px-3" style={{ minHeight: 'var(--tap-height)' }} onClick={() => changeMonth(-1)} />
         <h2 className="text-lg font-bold">{formatMonthLabel(month)}</h2>
-        <button
-          type="button"
+        <IconButton
+          icon={ChevronRight}
+          label="翌月"
           className="rounded border px-3 disabled:opacity-40"
           style={{ minHeight: 'var(--tap-height)' }}
           disabled={month >= currentMonth}
           onClick={() => changeMonth(1)}
-        >
-          翌月 →
-        </button>
+        />
       </nav>
 
       <section aria-label="家全体の合計" className="rounded-lg p-3" style={{ background: 'color-mix(in srgb, var(--accent) 12%, white)' }}>
@@ -79,14 +78,13 @@ export function MonthScreen() {
       </ol>
 
       <div>
-        <button
-          type="button"
+        <IconButton
+          icon={ClipboardCopy}
+          label="月末サマリーをコピー"
           className="w-full rounded-lg font-bold text-white"
           style={{ minHeight: 'var(--tap-height)', background: 'var(--accent)' }}
           onClick={() => void copySummary()}
-        >
-          月末サマリーをコピー
-        </button>
+        />
         <p role="status" className="mt-1 text-center text-sm text-neutral-600">
           {copyState === 'copied' && 'コピーしたよ'}
           {copyState === 'failed' && 'コピーできませんでした。ブラウザの権限を確認してください'}

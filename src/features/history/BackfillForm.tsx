@@ -1,3 +1,5 @@
+import { Plus } from 'lucide-react'
+import { IconButton } from '../../components/IconButton'
 import { useState } from 'react'
 import type { Snapshot } from '../../repository'
 import { DuplicateLogError, RepositoryError } from '../../repository'
@@ -89,14 +91,14 @@ export function BackfillForm({ snapshot, today }: Props) {
             ))}
           </select>
         </label>
-        <button
+        <IconButton
           type="submit"
+          icon={Plus}
+          label="記録する"
           className="rounded-lg font-bold text-white disabled:opacity-40"
           style={{ minHeight: 'var(--tap-height)', background: 'var(--accent)' }}
           disabled={!selectedChoreId || isSubmitting}
-        >
-          記録する
-        </button>
+        />
         {message && (
           <p role="status" className={`text-sm ${message.kind === 'error' ? 'text-red-700' : 'text-green-800'}`}>
             {message.text}

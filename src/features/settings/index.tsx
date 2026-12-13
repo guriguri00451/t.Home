@@ -1,3 +1,5 @@
+import { Palette } from 'lucide-react'
+import { IconHeading } from '../../components/IconButton'
 import { useState } from 'react'
 import { useRepository, useSnapshot } from '../../hooks'
 import type { Snapshot } from '../../repository'
@@ -70,7 +72,7 @@ function SettingsBody({ snapshot }: { snapshot: Snapshot }) {
         />
       ) : (
         <section aria-label="自分の見た目" className="space-y-2">
-          <h2 className="text-base font-bold">自分の色・絵文字</h2>
+          <IconHeading icon={Palette}>自分の色・絵文字</IconHeading>
           <MemberForm
             key={`${actor.color}-${actor.emoji}`}
             member={actor}

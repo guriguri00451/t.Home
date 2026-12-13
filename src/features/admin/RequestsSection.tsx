@@ -1,3 +1,5 @@
+import { Copy, Plus, CircleX } from 'lucide-react'
+import { IconButton } from '../../components/IconButton'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useRepository } from '../../hooks'
@@ -91,7 +93,7 @@ export function RequestsSection({ snapshot }: { snapshot: Snapshot }) {
           <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={fieldClass} style={fieldStyle} />
         </label>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-        <button type="submit" className="rounded bg-[var(--accent)] font-bold text-white" style={fieldStyle}>お願いを作成</button>
+        <IconButton type="submit" icon={Plus} label="お願いを作成" className="rounded bg-[var(--accent)] font-bold text-white" style={fieldStyle} />
       </form>
 
       <section aria-label="お願い一覧">
@@ -118,13 +120,9 @@ export function RequestsSection({ snapshot }: { snapshot: Snapshot }) {
                 </div>
                 <div className="mt-2 flex gap-2">
                   {request.status === 'open' && (
-                    <button type="button" onClick={() => void run(() => repository.withdrawRequest(request.id))} className="rounded border border-neutral-300 px-3" style={fieldStyle}>
-                      取り下げ
-                    </button>
+                    <IconButton icon={CircleX} label="取り下げ" onClick={() => void run(() => repository.withdrawRequest(request.id))} className="rounded border border-neutral-300 px-3" style={fieldStyle} />
                   )}
-                  <button type="button" onClick={() => void run(() => repository.duplicateRequest(request.id))} className="rounded border border-neutral-300 px-3" style={fieldStyle}>
-                    複製
-                  </button>
+                  <IconButton icon={Copy} label="複製" onClick={() => void run(() => repository.duplicateRequest(request.id))} className="rounded border border-neutral-300 px-3" style={fieldStyle} />
                 </div>
               </li>
             ))}

@@ -1,3 +1,5 @@
+import { Megaphone, ThumbsUp, Undo2 } from 'lucide-react'
+import { IconButton, IconHeading } from '../../components/IconButton'
 import type { Log, Request } from '../../domain/types'
 import { formatYen } from './format'
 
@@ -18,7 +20,7 @@ export function RequestSection({ openRequests, reportedRequests, approvedLogs, r
   if (openRequests.length + reportedRequests.length + approvedLogs.length === 0) return null
   return (
     <section aria-label="お願い" className="space-y-2">
-      <h2 className="text-base font-bold">お願い</h2>
+      <IconHeading icon={Megaphone}>お願い</IconHeading>
       {openRequests.map((request) => {
         const rejected = rejectedByRequestId.get(request.id)
         return (
@@ -32,16 +34,15 @@ export function RequestSection({ openRequests, reportedRequests, approvedLogs, r
                 </p>
                 {request.note && <p className="text-xs text-neutral-500">{request.note}</p>}
               </div>
-              <button
-                type="button"
+              <IconButton
+                icon={ThumbsUp}
+                label={`${request.title}をやった！`}
+                iconSize={26}
                 disabled={isBusy}
                 onClick={() => onReport(request.id)}
-                aria-label={`${request.title}をやった！`}
-                className="rounded-xl px-4 font-bold text-white"
+                className="rounded-xl px-5 font-bold text-white"
                 style={{ minHeight: 'var(--tap-height)', background: 'var(--accent)' }}
-              >
-                やった！
-              </button>
+              />
             </div>
             {rejected && (
               <p className="mt-1 text-xs text-red-700">
@@ -57,16 +58,14 @@ export function RequestSection({ openRequests, reportedRequests, approvedLogs, r
             <p className="font-bold text-neutral-700">{request.title}</p>
             <p className="text-sm text-amber-800">確認待ち <span className="text-neutral-500">{formatYen(request.reward_yen)}</span></p>
           </div>
-          <button
-            type="button"
+          <IconButton
+            icon={Undo2}
+            label={`${request.title}の報告を取り消す`}
             disabled={isBusy}
             onClick={() => onCancelReport(request.id)}
-            aria-label={`${request.title}の報告を取り消す`}
-            className="rounded-lg border border-neutral-400 bg-white px-3 text-sm"
-            style={{ minHeight: 44 }}
-          >
-            取り消す
-          </button>
+            className="rounded-lg border border-neutral-400 bg-white px-3"
+            style={{ minHeight: 44, minWidth: 44 }}
+          />
         </div>
       ))}
       {approvedLogs.map(({ log, title }) => (
