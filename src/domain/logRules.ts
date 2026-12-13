@@ -1,5 +1,6 @@
 import { isWithinBackfillRange, monthOf } from '../lib/jst'
 import type { Chore, DateString, Household, IsoTimestamp, Log, Member, Payout, Request } from './types'
+import type { ReviewDecision } from './requests'
 
 /** insert する前の log。id / created_at は Repository が採番する。 */
 export type LogDraft = Omit<Log, 'id' | 'created_at'>
@@ -106,4 +107,35 @@ export function prepareLogInsert(input: PrepareLogInput): PrepareLogResult {
       note: input.note ?? null,
     },
   }
+}
+
+export class LogRuleError extends Error {
+  constructor(
+    public readonly code: 'forbidden' | 'invalid_status',
+    message: string,
+  ) {
+    super(message)
+    this.name = 'LogRuleError'
+  }
+}
+
+/**
+ * 依頼経由でない（家事の）log の承認・却下。親だけが、確認待ちの log に対して行える。
+ * 依頼経由の log は request も同時に動かす必要があるので requests.review を使う。
+ * 支払い済みロックは payouts を知る呼び出し側の責務（isMemberMonthPaid）。
+ */
+export function reviewChoreLog(
+  log: Log,
+  reviewer: Member,
+  decision: ReviewDecision,
+  now: IsoTimestamp,
+): Log {
+  if (reviewer.role !== 'parent') throw new LogRuleError('forbidden', '親だけが操作できます')
+  if (log.status !== 'pending') {
+    throw new LogRuleError('invalid_status', '確認待ちの記録だけ承認・却下できます')
+  }
+  const reviewed = { reviewed_by: reviewer.id, reviewed_at: now }
+  return decision.type === 'approve'
+    ? { ...log, ...reviewed, status: 'approved' }
+    : { ...log, ...reviewed, status: 'rejected', reject_reason: decision.reason }
 }

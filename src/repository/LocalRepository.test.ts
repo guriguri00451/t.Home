@@ -584,6 +584,32 @@ describe('家事とメンバーの編集', () => {
   })
 })
 
+describe('メンバー追加', () => {
+  const NEW_MEMBER = { name: 'メンバー4', color: '#112233', emoji: '🐰', role: 'child' as const }
+
+  it('親は追加でき、sort_order は末尾・user_id は null になる', async () => {
+    const member = await fx.as(PARENT).addMember(NEW_MEMBER)
+
+    expect(member).toMatchObject({ name: 'メンバー4', role: 'child', user_id: null, sort_order: 3, is_active: true })
+    expect((await fx.as(PARENT).getSnapshot()).members).toHaveLength(4)
+  })
+
+  it('追加したメンバーで操作できる', async () => {
+    const member = await fx.as(PARENT).addMember(NEW_MEMBER)
+
+    await expect(fx.as(member.id).recordLog({ choreId: WASHING })).resolves.toMatchObject({ member_id: member.id })
+  })
+
+  it('子は追加できない', async () => {
+    await expect(fx.as(CHILD_A).addMember(NEW_MEMBER)).rejects.toBeInstanceOf(MemberRuleError)
+  })
+
+  it('不正な入力は拒否され、保存されない', async () => {
+    await expect(fx.as(PARENT).addMember({ ...NEW_MEMBER, name: '' })).rejects.toMatchObject({ code: 'invalid_member' })
+    expect((await fx.as(PARENT).getSnapshot()).members).toHaveLength(3)
+  })
+})
+
 describe('subscribe', () => {
   it('変更のたびに通知され、解除すると届かない', async () => {
     const listener = vi.fn()

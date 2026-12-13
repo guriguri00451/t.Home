@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   RequestTransitionError,
+  buildNewRequest,
   cancelApprovedLog,
   cancelReport,
   canReport,
@@ -209,5 +210,40 @@ describe('withdraw', () => {
 
   it('報告済みの依頼は取り下げできない', () => {
     expect(codeOf(() => withdraw(openRequest({ status: 'reported' }), parent))).toBe('invalid_request_status')
+  })
+})
+
+describe('buildNewRequest', () => {
+  const members = [parent, childA, member('cB', 'child', { is_active: false })]
+  const input = { id: 'r-new', title: ' お風呂掃除 ', rewardYen: 100 }
+
+  it('open の依頼を作る（タイトルは trim、担当・期限・補足は省略で null）', () => {
+    expect(buildNewRequest(parent, input, members, NOW)).toEqual({
+      id: 'r-new', household_id: 'h1', created_by: 'p1', assignee_id: null, title: 'お風呂掃除',
+      note: null, reward_yen: 100, due_date: null, status: 'open', claimed_by: null, created_at: NOW,
+    })
+  })
+
+  it('子は作れない', () => {
+    expect(() => buildNewRequest(childA, input, members, NOW)).toThrowError(expect.objectContaining({ code: 'not_parent' }))
+  })
+
+  it.each([
+    ['空のタイトル', { title: '  ' }],
+    ['負の報酬', { rewardYen: -1 }],
+    ['小数の報酬', { rewardYen: 10.5 }],
+    ['親への指名', { assigneeId: 'p1' }],
+    ['無効な子への指名', { assigneeId: 'cB' }],
+    ['存在しない担当', { assigneeId: 'nobody' }],
+  ])('%s は invalid_input', (_label, override) => {
+    expect(() => buildNewRequest(parent, { ...input, ...override }, members, NOW)).toThrowError(
+      expect.objectContaining({ code: 'invalid_input' }),
+    )
+  })
+
+  it('報酬0円と有効な子への指名は許可される', () => {
+    expect(buildNewRequest(parent, { ...input, rewardYen: 0, assigneeId: 'cA' }, members, NOW)).toMatchObject({
+      reward_yen: 0, assignee_id: 'cA',
+    })
   })
 })

@@ -13,6 +13,7 @@ export type RequestErrorCode =
   | 'invalid_request_status'
   | 'invalid_log_status'
   | 'log_request_mismatch'
+  | 'invalid_input'
 
 export class RequestTransitionError extends Error {
   constructor(
@@ -177,4 +178,56 @@ export function withdraw(request: Request, actor: Member): Request {
   assertRole(actor, 'parent', request)
   assertStatus(request, 'open', '取り下げ')
   return { ...request, status: 'cancelled' }
+}
+
+export interface NewRequestInput {
+  id: string
+  title: string
+  note?: string | null
+  rewardYen: number
+  /** null / 省略で「誰でも」 */
+  assigneeId?: string | null
+  dueDate?: DateString | null
+}
+
+/** 親による依頼の作成。担当は同じ世帯の有効な子だけ。members は担当の検証用。 */
+export function buildNewRequest(
+  actor: Member,
+  input: NewRequestInput,
+  members: readonly Member[],
+  now: IsoTimestamp,
+): Request {
+  if (actor.role !== 'parent') {
+    throw new RequestTransitionError('not_parent', '親だけが依頼を作成できます')
+  }
+  const title = input.title.trim()
+  if (title === '') throw new RequestTransitionError('invalid_input', '依頼のタイトルを入力してください')
+  if (!Number.isInteger(input.rewardYen) || input.rewardYen < 0) {
+    throw new RequestTransitionError('invalid_input', '報酬は0以上の整数で指定してください')
+  }
+  const assigneeId = input.assigneeId ?? null
+  if (assigneeId !== null) {
+    const assignee = members.find((member) => member.id === assigneeId)
+    if (
+      !assignee ||
+      assignee.role !== 'child' ||
+      !assignee.is_active ||
+      assignee.household_id !== actor.household_id
+    ) {
+      throw new RequestTransitionError('invalid_input', '担当に指定できるのは有効な子だけです')
+    }
+  }
+  return {
+    id: input.id,
+    household_id: actor.household_id,
+    created_by: actor.id,
+    assignee_id: assigneeId,
+    title,
+    note: input.note ?? null,
+    reward_yen: input.rewardYen,
+    due_date: input.dueDate ?? null,
+    status: 'open',
+    claimed_by: null,
+    created_at: now,
+  }
 }

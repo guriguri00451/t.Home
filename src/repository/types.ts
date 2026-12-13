@@ -1,4 +1,5 @@
 import type { ChorePatch, MemberPatch, NewChoreInput } from '../domain/memberRules'
+import type { PendingResolution } from '../domain/payouts'
 import type { Chore, DateString, Household, Log, Member, Payout, Request } from '../domain/types'
 
 /** 画面が1回の取得で受け取る全データ。変更通知のたびに丸ごと取り直す前提（architecture.md 1）。 */
@@ -22,6 +23,13 @@ export interface RecordLogInput {
   note?: string | null
 }
 
+export interface AddMemberInput {
+  name: string
+  color: string
+  emoji: string
+  role: Member['role']
+}
+
 export interface CreateRequestInput {
   title: string
   note?: string | null
@@ -31,8 +39,7 @@ export interface CreateRequestInput {
   dueDate?: DateString | null
 }
 
-/** 支払い時に確認待ちが残っていた場合の扱い（spec 3章 payouts の3択のうちキャンセル以外） */
-export type PendingResolution = 'approve_pending' | 'reject_pending'
+export type { PendingResolution } from '../domain/payouts'
 
 export type RepositoryErrorCode =
   | 'not_found'
@@ -93,6 +100,8 @@ export interface Repository {
   markPaid(memberId: string, month: DateString, resolution?: PendingResolution): Promise<Payout>
   cancelPayout(memberId: string, month: DateString): Promise<void>
 
+  /** 認証情報の発行は扱わない（user_id は null＝未招待のまま） */
+  addMember(input: AddMemberInput): Promise<Member>
   updateMember(memberId: string, patch: MemberPatch): Promise<Member>
   createChore(input: Omit<NewChoreInput, 'id' | 'sort_order'> & { sort_order?: number }): Promise<Chore>
   updateChore(choreId: string, patch: ChorePatch): Promise<Chore>

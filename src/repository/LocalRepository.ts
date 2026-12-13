@@ -1,11 +1,13 @@
-import { applyChoreUpdate, applyMemberUpdate, buildNewChore } from '../domain/memberRules'
+import { applyChoreUpdate, applyMemberUpdate, buildNewChore, buildNewMember } from '../domain/memberRules'
 import type { ChorePatch, MemberPatch } from '../domain/memberRules'
 import {
   findDuplicateLog,
   isMemberMonthPaid,
   prepareLogInsert,
+  reviewChoreLog,
 } from '../domain/logRules'
-import { cancelApprovedLog, cancelReport, report, review, withdraw } from '../domain/requests'
+import { assertNotYetPaid, planPendingResolution } from '../domain/payouts'
+import { buildNewRequest, cancelApprovedLog, cancelReport, report, review, withdraw } from '../domain/requests'
 import type { ReviewDecision } from '../domain/requests'
 import { summarizeMonth } from '../domain/summary'
 import type { Chore, DateString, Household, Log, Member, Payout, Request } from '../domain/types'
@@ -14,6 +16,7 @@ import { buildSeedState } from './seed'
 import type { LocalState } from './seed'
 import { DuplicateLogError, RepositoryError } from './types'
 import type {
+  AddMemberInput,
   CreateRequestInput,
   PendingResolution,
   RecordLogInput,
@@ -280,25 +283,10 @@ export class LocalRepository implements Repository {
       assertParent(actor)
       const targetMonth = monthOf(month)
       findOrThrow(state.members, memberId, 'メンバー')
-      if (state.payouts.some((payout) => payout.member_id === memberId && payout.month === targetMonth)) {
-        throw new RepositoryError('already_paid', 'この月はすでに支払い済みです')
-      }
+      assertNotYetPaid(state.payouts, memberId, targetMonth)
 
-      const pendingLogs = state.logs.filter(
-        (log) => log.status === 'pending' && log.member_id === memberId && monthOf(log.log_date) === targetMonth,
-      )
-      if (pendingLogs.length > 0) {
-        // ロック後は残った pending を承認も却下もできなくなるので、残したまま確定させない
-        if (!resolution) {
-          throw new RepositoryError(
-            'pending_logs_remain',
-            `確認待ちが${pendingLogs.length}件残っています。承認するか却下してから支払い済みにしてください`,
-          )
-        }
-        const decision: ReviewDecision =
-          resolution === 'approve_pending' ? { type: 'approve' } : { type: 'reject', reason: null }
-        for (const log of pendingLogs) reviewLog(context, log, decision)
-      }
+      const { pendingLogs, decision } = planPendingResolution(state.logs, memberId, targetMonth, resolution)
+      if (decision) for (const log of pendingLogs) reviewLog(context, log, decision)
 
       const summary = summarizeMonth({
         members: state.members,
@@ -339,6 +327,20 @@ export class LocalRepository implements Repository {
       const next = applyMemberUpdate(actor, target, patch, state.members)
       replaceById(state.members, next)
       return next
+    })
+  }
+
+  async addMember(input: AddMemberInput): Promise<Member> {
+    return this.transact((context) => {
+      const { state, actor } = context
+      const nextSortOrder = Math.max(-1, ...state.members.map((member) => member.sort_order)) + 1
+      const member = buildNewMember(actor, {
+        ...input,
+        id: context.generateId(),
+        sort_order: nextSortOrder,
+      })
+      state.members.push(member)
+      return member
     })
   }
 
@@ -447,48 +449,17 @@ function reviewLog(context: Context, log: Log, decision: ReviewDecision): void {
     replaceById(state.logs, result.log)
     return
   }
-  if (log.status !== 'pending') {
-    throw new RepositoryError('invalid_status', '確認待ちの記録だけ承認・却下できます')
-  }
-  const reviewed = { reviewed_by: actor.id, reviewed_at: context.now }
-  replaceById(
-    state.logs,
-    decision.type === 'approve'
-      ? { ...log, ...reviewed, status: 'approved' }
-      : { ...log, ...reviewed, status: 'rejected', reject_reason: decision.reason },
-  )
+  replaceById(state.logs, reviewChoreLog(log, actor, decision, context.now))
 }
 
 function buildRequest(context: Context, input: CreateRequestInput): Request {
-  const { state, actor } = context
-  assertParent(actor)
-  const title = input.title.trim()
-  if (title === '') throw new RepositoryError('invalid_input', '依頼のタイトルを入力してください')
-  if (!Number.isInteger(input.rewardYen) || input.rewardYen < 0) {
-    throw new RepositoryError('invalid_input', '報酬は0以上の整数で指定してください')
-  }
-  const assigneeId = input.assigneeId ?? null
-  if (assigneeId !== null) {
-    const assignee = state.members.find((member) => member.id === assigneeId)
-    if (!assignee || assignee.role !== 'child' || !assignee.is_active) {
-      throw new RepositoryError('invalid_input', '担当に指定できるのは有効な子だけです')
-    }
-  }
-
-  const request: Request = {
-    id: context.generateId(),
-    household_id: state.household.id,
-    created_by: actor.id,
-    assignee_id: assigneeId,
-    title,
-    note: input.note ?? null,
-    reward_yen: input.rewardYen,
-    due_date: input.dueDate ?? null,
-    status: 'open',
-    claimed_by: null,
-    created_at: context.now,
-  }
-  state.requests.push(request)
+  const request = buildNewRequest(
+    context.actor,
+    { ...input, id: context.generateId() },
+    context.state.members,
+    context.now,
+  )
+  context.state.requests.push(request)
   return request
 }
 

@@ -15,6 +15,7 @@ export type MemberRuleErrorCode =
   | 'last_parent'
   | 'not_own_chore'
   | 'invalid_amount'
+  | 'invalid_member'
 
 export class MemberRuleError extends Error {
   constructor(
@@ -182,6 +183,47 @@ export function buildNewChore(actor: Member, input: NewChoreInput): Chore {
 /** 金額変更は親のみ。画面が「変更できるか」を判定するのにも使う */
 export function canChangeChoreAmount(actor: Member): boolean {
   return actor.role === 'parent'
+}
+
+export interface NewMemberInput {
+  id: string
+  name: string
+  color: string
+  emoji: string
+  role: Member['role']
+  sort_order: number
+}
+
+const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/
+
+/**
+ * メンバーの追加（親のみ）。user_id は null＝未招待。認証情報の発行は Repository の外
+ * （Supabase では Edge Function）の責務で、ここでは扱わない。
+ */
+export function buildNewMember(actor: Member, input: NewMemberInput): Member {
+  if (actor.role !== 'parent') {
+    throw new MemberRuleError('not_parent', '親だけがメンバーを追加できます')
+  }
+  const name = input.name.trim()
+  if (name === '') throw new MemberRuleError('invalid_member', 'メンバー名を入力してください')
+  if (!HEX_COLOR_PATTERN.test(input.color)) {
+    throw new MemberRuleError('invalid_member', '色は #rrggbb 形式で指定してください')
+  }
+  if (input.emoji.trim() === '') throw new MemberRuleError('invalid_member', '絵文字を指定してください')
+  if (input.role !== 'parent' && input.role !== 'child') {
+    throw new MemberRuleError('invalid_member', 'ロールは parent / child のどちらかです')
+  }
+  return {
+    id: input.id,
+    household_id: actor.household_id,
+    user_id: null,
+    role: input.role,
+    name,
+    color: input.color,
+    emoji: input.emoji,
+    sort_order: input.sort_order,
+    is_active: true,
+  }
 }
 
 function stripUndefined<T extends object>(patch: T): Partial<T> {
