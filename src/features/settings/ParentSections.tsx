@@ -2,6 +2,8 @@ import { ListChecks, ShieldCheck, UserPlus, Users } from 'lucide-react'
 import { IconButton, IconHeading } from '../../components/IconButton'
 import { useState } from 'react'
 import type { Household, Member } from '../../domain/types'
+import { AccountDialog } from './AccountDialog'
+import { useAccountActions } from './accountApi'
 import { MemberForm } from './MemberForm'
 import type { MemberDraft } from './MemberForm'
 
@@ -15,9 +17,13 @@ interface Props {
   onSaveMember: (memberId: string, draft: MemberDraft) => void
   onAddMember: (draft: MemberDraft) => void
   onSetRequireApproval: (isRequired: boolean) => void
+  /** アカウント発行・再設定が成功したときの通知（一覧の再取得は呼び出し側） */
+  onAccountChanged: (message: string) => void
 }
 
-export function ParentSections({ household, members, isBusy, onSaveMember, onAddMember, onSetRequireApproval }: Props) {
+export function ParentSections({ household, members, isBusy, onSaveMember, onAddMember, onSetRequireApproval, onAccountChanged }: Props) {
+  const accountActions = useAccountActions()
+  const [dialogMember, setDialogMember] = useState<Member | null>(null)
   const [draft, setDraft] = useState<MemberDraft>({
     name: '',
     color: NEW_MEMBER_DEFAULT_COLOR,
@@ -51,13 +57,19 @@ export function ParentSections({ household, members, isBusy, onSaveMember, onAdd
       <section aria-label="メンバー" className="space-y-2">
         <IconHeading icon={Users}>メンバー</IconHeading>
         {members.map((member) => (
-          <MemberForm
-            key={member.id}
-            member={member}
-            canEditIdentity
-            isBusy={isBusy}
-            onSave={(next) => onSaveMember(member.id, next)}
-          />
+          <div key={member.id} className="space-y-1">
+            <MemberForm member={member} canEditIdentity isBusy={isBusy} onSave={(next) => onSaveMember(member.id, next)} />
+            {accountActions && (
+              <button
+                type="button"
+                className="btn-glass px-3 text-sm"
+                style={{ minHeight: 44 }}
+                onClick={() => setDialogMember(member)}
+              >
+                {member.user_id === null ? `${member.name}のアカウント発行` : `${member.name}のパスワード再設定`}
+              </button>
+            )}
+          </div>
         ))}
         <form
           aria-label="メンバーを追加"
@@ -111,13 +123,30 @@ export function ParentSections({ household, members, isBusy, onSaveMember, onAdd
             style={{ minHeight: 44, minWidth: 56 }}
           />
         </form>
-        <div className="panel p-3">
-          <button type="button" disabled className="btn-glass px-3 text-neutral-500" style={{ minHeight: 44 }}>
-            アカウントを発行
-          </button>
-          <p className="mt-1 text-xs text-neutral-600">Supabase モードでのみ利用できます</p>
-        </div>
+        {!accountActions && (
+          <div className="panel p-3">
+            <button type="button" disabled className="btn-glass px-3 text-neutral-500" style={{ minHeight: 44 }}>
+              アカウントを発行
+            </button>
+            <p className="mt-1 text-xs text-neutral-600">Supabase モードでのみ利用できます</p>
+          </div>
+        )}
       </section>
+      {accountActions && dialogMember && (
+        <AccountDialog
+          key={dialogMember.id}
+          memberName={dialogMember.name}
+          mode={dialogMember.user_id === null ? 'create' : 'reset_password'}
+          onClose={() => setDialogMember(null)}
+          onSubmit={async ({ username, password }) => {
+            const isCreate = dialogMember.user_id === null
+            if (isCreate) await accountActions.createAccount(dialogMember.id, username, password)
+            else await accountActions.resetPassword(dialogMember.id, password)
+            setDialogMember(null)
+            onAccountChanged(isCreate ? 'アカウントを発行したよ' : 'パスワードを再設定したよ')
+          }}
+        />
+      )}
     </>
   )
 }
