@@ -20,7 +20,6 @@ export function PendingSection({ snapshot }: { snapshot: Snapshot }) {
   const totalYen = pendingLogs.reduce((sum, log) => sum + log.amount_yen, 0)
 
   const titleOf = (log: Snapshot['logs'][number]) =>
-    snapshot.requests.find((request) => request.id === log.request_id)?.title ??
     snapshot.chores.find((chore) => chore.id === log.chore_id)?.name ??
     '（不明な家事）'
 
@@ -51,7 +50,20 @@ export function PendingSection({ snapshot }: { snapshot: Snapshot }) {
     })
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+    <div className="grid gap-4">
+      {/* 一覧が長くなっても親指の届く位置で一括承認できるよう、合計と一緒に一覧の上に置く */}
+      <section aria-label="承認待ちの合計" className="panel p-3">
+        <p className="text-sm">承認待ち {pendingLogs.length}件 ・ 合計 {formatYen(totalYen)}</p>
+        <IconButton
+          icon={CheckCheck}
+          label="まとめて承認"
+          disabled={pendingLogs.length === 0}
+          onClick={() => setIsBulkOpen(true)}
+          className="mt-2 w-full btn-primary font-bold text-white disabled:opacity-40"
+          style={{ minHeight: 'var(--tap-height)' }}
+        />
+      </section>
+
       <section aria-label="承認待ちの記録">
         {error && <p role="alert" className="mb-2 text-sm text-red-700">{error}</p>}
         {pendingLogs.length === 0 ? (
@@ -61,7 +73,7 @@ export function PendingSection({ snapshot }: { snapshot: Snapshot }) {
             {pendingLogs.map((log) => {
               const member = snapshot.members.find((m) => m.id === log.member_id)
               return (
-                <li key={log.id} className="rounded border border-neutral-200 p-3">
+                <li key={log.id} className="panel p-3">
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-bold">{member?.emoji} {member?.name} ・ {titleOf(log)}</span>
                     <span>{formatYen(log.amount_yen)}</span>
@@ -76,13 +88,13 @@ export function PendingSection({ snapshot }: { snapshot: Snapshot }) {
                         className="min-w-0 flex-1 rounded border border-neutral-300 px-2"
                         style={{ minHeight: 'var(--tap-height)' }}
                       />
-                      <IconButton icon={Ban} label="却下する" disabled={isBusy} onClick={() => void reject(log.id)} className="rounded bg-red-700 px-3 text-white" style={{ minHeight: 'var(--tap-height)' }} />
-                      <IconButton icon={X} label="やめる" onClick={() => setRejectingId(null)} className="rounded border border-neutral-300 px-3" style={{ minHeight: 'var(--tap-height)' }} />
+                      <IconButton icon={Ban} label="却下する" disabled={isBusy} onClick={() => void reject(log.id)} className="btn-danger px-3 text-white" style={{ minHeight: 'var(--tap-height)' }} />
+                      <IconButton icon={X} label="やめる" onClick={() => setRejectingId(null)} className="btn-glass px-3" style={{ minHeight: 'var(--tap-height)' }} />
                     </div>
                   ) : (
                     <div className="mt-2 flex gap-2">
-                      <IconButton icon={Check} label="承認" disabled={isBusy} onClick={() => void run(() => repository.approveLog(log.id))} className="rounded bg-[var(--accent)] px-4 font-bold text-white" style={{ minHeight: 'var(--tap-height)' }} />
-                      <IconButton icon={X} label="却下" onClick={() => { setRejectingId(log.id); setReason('') }} className="rounded border border-neutral-300 px-4 text-red-700" style={{ minHeight: 'var(--tap-height)' }} />
+                      <IconButton icon={Check} label="承認" disabled={isBusy} onClick={() => void run(() => repository.approveLog(log.id))} className="btn-primary px-4 font-bold text-white" style={{ minHeight: 'var(--tap-height)' }} />
+                      <IconButton icon={X} label="却下" onClick={() => { setRejectingId(log.id); setReason('') }} className="btn-glass px-4 text-red-700" style={{ minHeight: 'var(--tap-height)' }} />
                     </div>
                   )}
                 </li>
@@ -91,18 +103,6 @@ export function PendingSection({ snapshot }: { snapshot: Snapshot }) {
           </ul>
         )}
       </section>
-
-      <aside className="h-fit rounded border border-neutral-200 p-3">
-        <p className="text-sm">承認待ち {pendingLogs.length}件 ・ 合計 {formatYen(totalYen)}</p>
-        <IconButton
-          icon={CheckCheck}
-          label="まとめて承認"
-          disabled={pendingLogs.length === 0}
-          onClick={() => setIsBulkOpen(true)}
-          className="mt-2 w-full rounded bg-[var(--accent)] font-bold text-white disabled:opacity-40"
-          style={{ minHeight: 'var(--tap-height)' }}
-        />
-      </aside>
 
       {isBulkOpen && (
         <ConfirmDialog title="まとめて承認" confirmLabel="承認する" onConfirm={() => void approveAll()} onCancel={() => setIsBulkOpen(false)} isBusy={isBusy}>

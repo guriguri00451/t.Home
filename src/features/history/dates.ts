@@ -1,16 +1,4 @@
 import type { DateString } from '../../domain/types'
-import { BACKFILL_DAYS } from '../../lib/jst'
-
-const DAY_MS = 24 * 60 * 60 * 1000
-
-export function shiftDate(dateString: DateString, deltaDays: number): DateString {
-  return new Date(Date.parse(`${dateString}T00:00:00Z`) + deltaDays * DAY_MS).toISOString().slice(0, 10)
-}
-
-/** 今日から7日前まで（新しい順）。 */
-export function backfillDates(today: DateString): DateString[] {
-  return Array.from({ length: BACKFILL_DAYS + 1 }, (_, daysAgo) => shiftDate(today, -daysAgo))
-}
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 
@@ -18,4 +6,9 @@ const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 export function formatDateLabel(dateString: DateString): string {
   const date = new Date(`${dateString}T00:00:00Z`)
   return `${date.getUTCMonth() + 1}月${date.getUTCDate()}日(${WEEKDAYS[date.getUTCDay()]})`
+}
+
+/** 「12月13日〜19日」。同じ月の中の範囲だけを想定する（週はカレンダーの表示月で切っている）。 */
+export function formatDateRangeLabel(first: DateString, last: DateString): string {
+  return `${Number(first.slice(5, 7))}月${Number(first.slice(8, 10))}日〜${Number(last.slice(8, 10))}日`
 }

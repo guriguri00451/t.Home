@@ -5,7 +5,6 @@ import {
   applyMemberUpdate,
   buildNewChore,
   buildNewMember,
-  canChangeChoreAmount,
 } from './memberRules'
 import type { Chore, Member } from './types'
 
@@ -30,10 +29,8 @@ const members = [parent, child, otherChild]
 const chore = (overrides: Partial<Chore>): Chore => ({
   id: 'c',
   household_id: 'h1',
-  name: '自分の家事',
-  icon: '✨',
-  owner_member_id: 'child',
-  amount_yen: 20,
+  name: '洗濯',
+  icon: '🧺',
   sort_order: 0,
   is_active: true,
   ...overrides,
@@ -109,42 +106,16 @@ describe('applyMemberUpdate', () => {
 })
 
 describe('applyChoreUpdate', () => {
-  it('子は自分の家事の name / icon / is_active / sort_order を変更できる', () => {
-    const next = applyChoreUpdate(child, chore({}), { name: '宿題', icon: '📚', is_active: false, sort_order: 3 })
-    expect(next).toMatchObject({ name: '宿題', icon: '📚', is_active: false, sort_order: 3 })
+  it('親は頻度を設定できる', () => {
+    expect(applyChoreUpdate(parent, chore({}), { schedule: { kind: 'monthly', day: 5 } }).schedule).toEqual({ kind: 'monthly', day: 5 })
   })
 
-  it('子が自分の家事の金額を変えると forbidden_column で拒否される', () => {
-    expect(codeOf(() => applyChoreUpdate(child, chore({}), { amount_yen: 100 }))).toBe('forbidden_column')
+  it('親でも曜日が空の毎週は invalid_schedule', () => {
+    expect(codeOf(() => applyChoreUpdate(parent, chore({}), { schedule: { kind: 'weekly', weekdays: [] } }))).toBe('invalid_schedule')
   })
 
-  it('子が自分の家事の owner_member_id を付け替えると拒否される', () => {
-    expect(codeOf(() => applyChoreUpdate(child, chore({}), { owner_member_id: null }))).toBe('forbidden_column')
-  })
-
-  it('子が家族の家事を編集すると not_own_chore で拒否される', () => {
-    expect(codeOf(() => applyChoreUpdate(child, chore({ owner_member_id: null }), { name: 'x' }))).toBe(
-      'not_own_chore',
-    )
-  })
-
-  it('子が他の子の家事を編集すると not_own_chore で拒否される', () => {
-    expect(codeOf(() => applyChoreUpdate(child, chore({ owner_member_id: 'other' }), { name: 'x' }))).toBe(
-      'not_own_chore',
-    )
-  })
-
-  it('親は金額を変更できる', () => {
-    expect(applyChoreUpdate(parent, chore({}), { amount_yen: 100 }).amount_yen).toBe(100)
-  })
-
-  it('親でも金額が負数・小数だと invalid_amount で拒否される', () => {
-    expect(codeOf(() => applyChoreUpdate(parent, chore({}), { amount_yen: -1 }))).toBe('invalid_amount')
-    expect(codeOf(() => applyChoreUpdate(parent, chore({}), { amount_yen: 1.5 }))).toBe('invalid_amount')
-  })
-
-  it('金額 0 は許可される（境界値）', () => {
-    expect(applyChoreUpdate(parent, chore({}), { amount_yen: 0 }).amount_yen).toBe(0)
+  it('子は家事を編集できず not_parent で拒否される', () => {
+    expect(codeOf(() => applyChoreUpdate(child, chore({}), { name: 'x' }))).toBe('not_parent')
   })
 
   it('別世帯の家事は親でも編集できない', () => {
@@ -157,52 +128,15 @@ describe('applyChoreUpdate', () => {
 describe('buildNewChore', () => {
   const base = { id: 'new', name: '宿題', icon: '📚', sort_order: 5 }
 
-  it('子が追加する自分の家事は 20 円に固定される', () => {
-    expect(buildNewChore(child, { ...base, owner_member_id: 'child' }).amount_yen).toBe(20)
-  })
-
-  it('子が金額 500 を指定しても 20 円に固定される', () => {
-    expect(buildNewChore(child, { ...base, owner_member_id: 'child', amount_yen: 500 }).amount_yen).toBe(20)
-  })
-
-  it('子が家族の家事を追加すると not_own_chore で拒否される', () => {
-    expect(codeOf(() => buildNewChore(child, { ...base, owner_member_id: null }))).toBe('not_own_chore')
-  })
-
-  it('子が他の子の家事を追加すると not_own_chore で拒否される', () => {
-    expect(codeOf(() => buildNewChore(child, { ...base, owner_member_id: 'other' }))).toBe('not_own_chore')
-  })
-
-  it('親が金額省略で家族の家事を追加すると 50 円になる', () => {
-    expect(buildNewChore(parent, { ...base, owner_member_id: null }).amount_yen).toBe(50)
-  })
-
-  it('親が金額省略で個人の家事を追加すると 20 円になる', () => {
-    expect(buildNewChore(parent, { ...base, owner_member_id: 'child' }).amount_yen).toBe(20)
-  })
-
-  it('親は金額を指定して追加できる', () => {
-    expect(buildNewChore(parent, { ...base, owner_member_id: null, amount_yen: 80 }).amount_yen).toBe(80)
-  })
-
-  it('親でも不正な金額は invalid_amount で拒否される', () => {
-    expect(codeOf(() => buildNewChore(parent, { ...base, owner_member_id: null, amount_yen: -5 }))).toBe(
-      'invalid_amount',
-    )
+  it('子が家事を追加すると not_parent で拒否される', () => {
+    expect(codeOf(() => buildNewChore(child, base))).toBe('not_parent')
   })
 
   it('追加された家事は有効状態で、操作者の世帯に属する', () => {
-    expect(buildNewChore(child, { ...base, owner_member_id: 'child' })).toMatchObject({
+    expect(buildNewChore(parent, base)).toMatchObject({
       is_active: true,
       household_id: 'h1',
     })
-  })
-})
-
-describe('canChangeChoreAmount', () => {
-  it('親は true、子は false', () => {
-    expect(canChangeChoreAmount(parent)).toBe(true)
-    expect(canChangeChoreAmount(child)).toBe(false)
   })
 })
 

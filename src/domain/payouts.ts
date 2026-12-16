@@ -1,6 +1,6 @@
 // 支払い（payouts）まわりの判定。spec 3章 payouts の「確認待ちを残したまま確定させない」を写した純粋関数。
 import { monthOf } from '../lib/jst'
-import type { ReviewDecision } from './requests'
+import type { ReviewDecision } from './logRules'
 import type { DateString, Log, Payout } from './types'
 
 /** 支払い時に確認待ちが残っていた場合の扱い（確認ダイアログ3択のうちキャンセル以外） */

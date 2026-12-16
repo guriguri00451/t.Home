@@ -3,7 +3,7 @@ import { PayoutError, assertNotYetPaid, planPendingResolution } from './payouts'
 import type { Log, Payout } from './types'
 
 const log = (overrides: Partial<Log>): Log => ({
-  id: 'l', household_id: 'h1', member_id: 'c1', chore_id: 'ch', request_id: null, log_date: '2026-12-10',
+  id: 'l', household_id: 'h1', member_id: 'c1', chore_id: 'ch', log_date: '2026-12-10',
   amount_yen: 50, status: 'pending', reviewed_by: null, reviewed_at: null, reject_reason: null, note: null,
   created_at: '2026-12-10T00:00:00.000Z', ...overrides,
 })

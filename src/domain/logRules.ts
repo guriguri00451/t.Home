@@ -1,6 +1,8 @@
 import { isWithinBackfillRange, monthOf } from '../lib/jst'
-import type { Chore, DateString, Household, IsoTimestamp, Log, Member, Payout, Request } from './types'
-import type { ReviewDecision } from './requests'
+import { amountForLog } from './amounts'
+import type { Chore, DateString, Duty, Household, IsoTimestamp, Log, Member, Payout } from './types'
+
+export type ReviewDecision = { type: 'approve' } | { type: 'reject'; reason: string | null }
 
 /** insert する前の log。id / created_at は Repository が採番する。 */
 export type LogDraft = Omit<Log, 'id' | 'created_at'>
@@ -14,15 +16,13 @@ export type LogRejection =
 
 export type PrepareLogResult = { ok: true; draft: LogDraft } | ({ ok: false } & LogRejection)
 
-export type LogSource = { kind: 'chore'; chore: Chore } | { kind: 'request'; request: Request }
-
 export interface PrepareLogInput {
   /** 実際に操作している人。親の代理記録では target と異なる */
   actor: Member
   /** 「やった人」 */
   target: Member
   household: Household
-  source: LogSource
+  chore: Chore
   logDate: DateString
   note?: string | null
   /** JST の今日。Date.now を直接読まないため呼び出し側から渡す */
@@ -30,20 +30,28 @@ export interface PrepareLogInput {
   now: IsoTimestamp
   existingLogs: readonly Log[]
   payouts: readonly Payout[]
+  /** 金額（当番かどうか）の判定に使う */
+  duties: readonly Duty[]
 }
 
-/** 同じ日に同じ家事（依頼なら同じ request_id）で、rejected 以外の既存 log を探す。 */
+/**
+ * 同じ日に同じ家事で、rejected 以外の既存 log を探す。
+ * 「1回だけ」の家事は日付が違っても重複（誰かがやったら終わりで、翌日に再記録させない）。
+ */
 export function findDuplicateLog(
   logs: readonly Log[],
-  source: LogSource,
+  chore: Chore,
   householdId: string,
   logDate: DateString,
 ): Log | undefined {
-  return logs.find((log) => {
-    if (log.status === 'rejected' || log.household_id !== householdId) return false
-    if (source.kind === 'request') return log.request_id === source.request.id
-    return log.chore_id === source.chore.id && log.log_date === logDate
-  })
+  const isOnce = chore.schedule?.kind === 'once'
+  return logs.find(
+    (log) =>
+      log.status !== 'rejected' &&
+      log.household_id === householdId &&
+      log.chore_id === chore.id &&
+      (isOnce || log.log_date === logDate),
+  )
 }
 
 /** 支払い済みなら、そのメンバーのその月の logs は追加・変更できない（他メンバーの同月は影響なし）。 */
@@ -56,15 +64,9 @@ export function isMemberMonthPaid(
   return payouts.some((payout) => payout.member_id === memberId && payout.month === month)
 }
 
-function canRecord({ actor, target, source }: PrepareLogInput): boolean {
+function canRecord({ actor, target }: PrepareLogInput): boolean {
   // 子は自分の分しか記録できない（RLS: member_id = my_member_id()）。親は代理記録できる
-  if (actor.role === 'child' && actor.id !== target.id) return false
-  // 個人の家事は持ち主のみ。代理記録でも「やった人」が持ち主でなければ不可。依頼経由は検査しない
-  if (source.kind === 'chore') {
-    const ownerId = source.chore.owner_member_id
-    if (ownerId !== null && ownerId !== target.id) return false
-  }
-  return true
+  return actor.role === 'parent' || actor.id === target.id
 }
 
 function resolveApproval(
@@ -80,28 +82,26 @@ function resolveApproval(
 
 /**
  * log の insert 前検証と正規化。クライアント送信値（金額・status）は信用せず、
- * chores / requests の値と actor のロールから決め直す（spec 3章「triggerで保証すること」）。
+ * chores の値と actor のロールから決め直す（spec 3章「triggerで保証すること」）。
  */
 export function prepareLogInsert(input: PrepareLogInput): PrepareLogResult {
-  const { actor, target, household, source, logDate, today, now } = input
+  const { actor, target, household, chore, logDate, today, now } = input
 
   if (!isWithinBackfillRange(logDate, today)) return { ok: false, reason: 'out_of_range' }
   if (!canRecord(input)) return { ok: false, reason: 'forbidden' }
   if (isMemberMonthPaid(input.payouts, target.id, logDate)) return { ok: false, reason: 'paid_locked' }
 
-  const existing = findDuplicateLog(input.existingLogs, source, household.id, logDate)
+  const existing = findDuplicateLog(input.existingLogs, chore, household.id, logDate)
   if (existing) return { ok: false, reason: 'duplicate', existing }
 
-  const isChore = source.kind === 'chore'
   return {
     ok: true,
     draft: {
       household_id: household.id,
       member_id: target.id,
-      chore_id: isChore ? source.chore.id : null,
-      request_id: isChore ? null : source.request.id,
+      chore_id: chore.id,
       log_date: logDate,
-      amount_yen: isChore ? source.chore.amount_yen : source.request.reward_yen,
+      amount_yen: amountForLog({ household, duties: input.duties, choreId: chore.id, memberId: target.id, logDate }),
       ...resolveApproval(actor, household, now),
       reject_reason: null,
       note: input.note ?? null,
@@ -120,8 +120,7 @@ export class LogRuleError extends Error {
 }
 
 /**
- * 依頼経由でない（家事の）log の承認・却下。親だけが、確認待ちの log に対して行える。
- * 依頼経由の log は request も同時に動かす必要があるので requests.review を使う。
+ * log の承認・却下。親だけが、確認待ちの log に対して行える。
  * 支払い済みロックは payouts を知る呼び出し側の責務（isMemberMonthPaid）。
  */
 export function reviewChoreLog(

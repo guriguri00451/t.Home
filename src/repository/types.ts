@@ -1,6 +1,7 @@
+import type { AmountSettings } from '../domain/amounts'
 import type { ChorePatch, MemberPatch, NewChoreInput } from '../domain/memberRules'
 import type { PendingResolution } from '../domain/payouts'
-import type { Chore, DateString, Household, Log, Member, Payout, Request } from '../domain/types'
+import type { Chore, DateString, Duty, Household, Log, Member, Payout } from '../domain/types'
 
 /** 画面が1回の取得で受け取る全データ。変更通知のたびに丸ごと取り直す前提（architecture.md 1）。 */
 export interface Snapshot {
@@ -9,7 +10,7 @@ export interface Snapshot {
   household: Household
   members: Member[]
   chores: Chore[]
-  requests: Request[]
+  duties: Duty[]
   logs: Log[]
   payouts: Payout[]
 }
@@ -28,15 +29,6 @@ export interface AddMemberInput {
   color: string
   emoji: string
   role: Member['role']
-}
-
-export interface CreateRequestInput {
-  title: string
-  note?: string | null
-  rewardYen: number
-  /** null / 省略で「誰でも」 */
-  assigneeId?: string | null
-  dueDate?: DateString | null
 }
 
 export type { PendingResolution } from '../domain/payouts'
@@ -83,18 +75,12 @@ export interface Repository {
   subscribe(listener: () => void): () => void
 
   recordLog(input: RecordLogInput): Promise<Log>
-  /** 子は自分の確認待ちの削除、親は承認済み・確認待ちの却下扱い（依頼経由なら request も更新） */
+  /** 子は自分の確認待ちの削除、親は承認済み・確認待ちの却下扱い */
   cancelLog(logId: string, reason?: string | null): Promise<void>
   approveLog(logId: string): Promise<void>
   rejectLog(logId: string, reason?: string | null): Promise<void>
   /** 全件成功か全件失敗か。1件でも拒否されたら何も変えない */
   approveLogs(logIds: readonly string[]): Promise<void>
-
-  createRequest(input: CreateRequestInput): Promise<Request>
-  duplicateRequest(requestId: string, overrides?: Partial<CreateRequestInput>): Promise<Request>
-  reportRequest(requestId: string): Promise<Log>
-  cancelReport(requestId: string): Promise<void>
-  withdrawRequest(requestId: string): Promise<void>
 
   /** month は 'YYYY-MM-01'（日付が来ても月初に正規化する） */
   markPaid(memberId: string, month: DateString, resolution?: PendingResolution): Promise<Payout>
@@ -106,4 +92,8 @@ export interface Repository {
   createChore(input: Omit<NewChoreInput, 'id' | 'sort_order'> & { sort_order?: number }): Promise<Chore>
   updateChore(choreId: string, patch: ChorePatch): Promise<Chore>
   setRequireApproval(isRequired: boolean): Promise<Household>
+  /** 記録の金額（自分の当番／他の人の額）を変える。親のみ。記録済みの金額は変わらない */
+  setAmountSettings(patch: Partial<AmountSettings>): Promise<Household>
+  /** 当番表の1マス（家事×曜日）を設定する。memberId=null で解除。親のみ。記録のルール・金額には影響しない */
+  setDuty(choreId: string, weekday: number, memberId: string | null): Promise<void>
 }

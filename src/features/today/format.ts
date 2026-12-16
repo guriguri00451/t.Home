@@ -10,3 +10,7 @@ export function formatDateLabel(date: string): string {
   const weekday = '日月火水木金土'[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]
   return `${month}月${day}日（${weekday}）`
 }
+
+export function formatMonthDay(date: string): string {
+  return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`
+}

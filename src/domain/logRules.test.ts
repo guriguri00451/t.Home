@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { LogRuleError, findDuplicateLog, isMemberMonthPaid, prepareLogInsert, reviewChoreLog, type PrepareLogInput } from './logRules'
-import type { Chore, Household, Log, Member, Payout, Request } from './types'
+import type { Chore, Household, Log, Member, Payout } from './types'
 
 const TODAY = '2026-12-13'
 const NOW = '2026-12-13T03:00:00.000Z'
 
-const household: Household = { id: 'h1', name: '家', require_approval: true, created_at: NOW }
+const household: Household = { id: 'h1', name: '家', require_approval: true, own_duty_amount_yen: 20, other_amount_yen: 50, created_at: NOW }
 const member = (id: string, role: Member['role']): Member => ({
   id, household_id: 'h1', user_id: null, role, name: id, color: '#000', emoji: '🙂', sort_order: 0, is_active: true,
 })
@@ -14,24 +14,19 @@ const child1 = member('c1', 'child')
 const child2 = member('c2', 'child')
 
 const familyChore: Chore = {
-  id: 'ch-laundry', household_id: 'h1', name: '洗濯', icon: '🧺', owner_member_id: null, amount_yen: 50, sort_order: 0, is_active: true,
-}
-const c1Personal: Chore = { ...familyChore, id: 'ch-c1', name: '自分の家事', owner_member_id: 'c1', amount_yen: 20 }
-const request: Request = {
-  id: 'r1', household_id: 'h1', created_by: 'p1', assignee_id: null, title: 'お風呂掃除', note: null,
-  reward_yen: 300, due_date: null, status: 'open', claimed_by: null, created_at: NOW,
+  id: 'ch-laundry', household_id: 'h1', name: '洗濯', icon: '🧺', sort_order: 0, is_active: true,
 }
 
 const existingLog = (overrides: Partial<Log> = {}): Log => ({
-  id: 'l1', household_id: 'h1', member_id: 'c2', chore_id: 'ch-laundry', request_id: null, log_date: TODAY,
+  id: 'l1', household_id: 'h1', member_id: 'c2', chore_id: 'ch-laundry', log_date: TODAY,
   amount_yen: 50, status: 'approved', reviewed_by: 'p1', reviewed_at: NOW, reject_reason: null, note: null, created_at: NOW,
   ...overrides,
 })
 
 const input = (overrides: Partial<PrepareLogInput> = {}): PrepareLogInput => ({
   actor: child1, target: child1, household,
-  source: { kind: 'chore', chore: familyChore },
-  logDate: TODAY, today: TODAY, now: NOW, existingLogs: [], payouts: [],
+  chore: familyChore,
+  logDate: TODAY, today: TODAY, now: NOW, existingLogs: [], payouts: [], duties: [],
   ...overrides,
 })
 
@@ -58,49 +53,33 @@ describe('重複判定', () => {
     expect(prepareLogInsert(input({ existingLogs: [existingLog({ chore_id: 'ch-dish' })] })).ok).toBe(true)
   })
 
-  it('依頼は request_id で1件までで、日付が違っても重複になる', () => {
-    const existing = existingLog({ chore_id: null, request_id: 'r1', log_date: '2026-12-10', status: 'pending' })
-    const result = prepareLogInsert(input({ source: { kind: 'request', request }, existingLogs: [existing] }))
+  it('「1回だけ」の家事は日付が違っても重複になる', () => {
+    const onceChore: Chore = { ...familyChore, schedule: { kind: 'once', date: '2026-12-10' } }
+    const existing = existingLog({ log_date: '2026-12-10', status: 'pending' })
+    const result = prepareLogInsert(input({ chore: onceChore, existingLogs: [existing] }))
     expect(result).toMatchObject({ ok: false, reason: 'duplicate' })
   })
 
-  it('却下された依頼の記録は枠を占有しない', () => {
-    const rejected = existingLog({ chore_id: null, request_id: 'r1', status: 'rejected' })
-    expect(prepareLogInsert(input({ source: { kind: 'request', request }, existingLogs: [rejected] })).ok).toBe(true)
+  it('却下された「1回だけ」の記録は枠を占有しない', () => {
+    const onceChore: Chore = { ...familyChore, schedule: { kind: 'once', date: '2026-12-10' } }
+    const rejected = existingLog({ log_date: '2026-12-10', status: 'rejected' })
+    expect(prepareLogInsert(input({ chore: onceChore, existingLogs: [rejected] })).ok).toBe(true)
   })
 
   it('findDuplicateLog は別世帯の log を無視する', () => {
     const otherHousehold = existingLog({ household_id: 'h2' })
-    expect(findDuplicateLog([otherHousehold], { kind: 'chore', chore: familyChore }, 'h1', TODAY)).toBeUndefined()
+    expect(findDuplicateLog([otherHousehold], familyChore, 'h1', TODAY)).toBeUndefined()
   })
 })
 
 describe('権限（ロジック層）', () => {
-  it('個人の家事は持ち主が記録できる', () => {
-    expect(prepareLogInsert(input({ source: { kind: 'chore', chore: c1Personal } })).ok).toBe(true)
-  })
-
-  it('個人の家事は持ち主以外の子が記録できない', () => {
-    const result = prepareLogInsert(input({ actor: child2, target: child2, source: { kind: 'chore', chore: c1Personal } }))
-    expect(result).toEqual({ ok: false, reason: 'forbidden' })
-  })
-
-  it('個人の家事は親でも持ち主以外の分は記録できない', () => {
-    const result = prepareLogInsert(input({ actor: parent, target: parent, source: { kind: 'chore', chore: c1Personal } }))
-    expect(result).toEqual({ ok: false, reason: 'forbidden' })
-  })
-
-  it('親は持ち主を「やった人」にして個人の家事を代理記録できる', () => {
-    const result = prepareLogInsert(input({ actor: parent, target: child1, source: { kind: 'chore', chore: c1Personal } }))
+  it('親は子を「やった人」にして代理記録できる', () => {
+    const result = prepareLogInsert(input({ actor: parent, target: child1 }))
     expect(result).toMatchObject({ ok: true, draft: { member_id: 'c1', status: 'approved', reviewed_by: 'p1' } })
   })
 
   it('子は他のメンバーの分を記録できない', () => {
     expect(prepareLogInsert(input({ actor: child1, target: child2 }))).toEqual({ ok: false, reason: 'forbidden' })
-  })
-
-  it('依頼経由の記録は個人の家事の持ち主検査をしない', () => {
-    expect(prepareLogInsert(input({ actor: child2, target: child2, source: { kind: 'request', request } })).ok).toBe(true)
   })
 
   it('子の記録は approved にならず pending になる', () => {
@@ -120,17 +99,18 @@ describe('権限（ロジック層）', () => {
 
 describe('金額の上書き', () => {
   it('家事経由は chores.amount_yen になる', () => {
-    expect(prepareLogInsert(input())).toMatchObject({ ok: true, draft: { amount_yen: 50, chore_id: 'ch-laundry', request_id: null } })
+    expect(prepareLogInsert(input())).toMatchObject({ ok: true, draft: { amount_yen: 50, chore_id: 'ch-laundry' } })
   })
 
-  it('個人の家事は個人の家事の金額になる', () => {
-    const result = prepareLogInsert(input({ source: { kind: 'chore', chore: c1Personal } }))
-    expect(result).toMatchObject({ ok: true, draft: { amount_yen: 20 } })
+  it('自分の当番の家事は自分の当番の額になる', () => {
+    const duties = [{ id: 'd1', household_id: 'h1', chore_id: 'ch-laundry', weekday: 0 as const, member_id: 'c1' }]
+    expect(prepareLogInsert(input({ duties }))).toMatchObject({ ok: true, draft: { amount_yen: 20 } })
   })
 
-  it('依頼経由は requests.reward_yen になり chore_id は null', () => {
-    const result = prepareLogInsert(input({ source: { kind: 'request', request } }))
-    expect(result).toMatchObject({ ok: true, draft: { amount_yen: 300, chore_id: null, request_id: 'r1' } })
+  it('親の代理記録は、操作者でなく「やった人」の当番かどうかで金額が決まる', () => {
+    const duties = [{ id: 'd1', household_id: 'h1', chore_id: 'ch-laundry', weekday: 0 as const, member_id: 'c1' }]
+    expect(prepareLogInsert(input({ actor: parent, target: child1, duties }))).toMatchObject({ ok: true, draft: { amount_yen: 20 } })
+    expect(prepareLogInsert(input({ actor: parent, target: parent, duties }))).toMatchObject({ ok: true, draft: { amount_yen: 50 } })
   })
 
   it('親の記録でも家事の金額になる（任意額は指定できない）', () => {

@@ -29,7 +29,7 @@ export function ParentSections({ household, members, isBusy, onSaveMember, onAdd
     <>
       <section aria-label="承認制" className="space-y-2">
         <IconHeading icon={ShieldCheck}>承認制</IconHeading>
-        <label className="flex items-center gap-3 rounded-2xl bg-white p-3">
+        <label className="flex items-center gap-3 panel p-3">
           <input
             type="checkbox"
             checked={household.require_approval}
@@ -43,7 +43,7 @@ export function ParentSections({ household, members, isBusy, onSaveMember, onAdd
 
       <section aria-label="家事の管理" className="space-y-1">
         <IconHeading icon={ListChecks}>家事の管理</IconHeading>
-        <p className="rounded-2xl bg-white p-3 text-sm">
+        <p className="panel p-3 text-sm">
           家族の家事の追加・金額の変更は、下の「管理」タブの「家事・金額」でやってね。
         </p>
       </section>
@@ -61,7 +61,7 @@ export function ParentSections({ household, members, isBusy, onSaveMember, onAdd
         ))}
         <form
           aria-label="メンバーを追加"
-          className="space-y-2 rounded-2xl bg-white p-3"
+          className="space-y-2 panel p-3"
           onSubmit={(event) => {
             event.preventDefault()
             onAddMember(draft)
@@ -107,12 +107,12 @@ export function ParentSections({ household, members, isBusy, onSaveMember, onAdd
             icon={UserPlus}
             label="メンバーを追加"
             disabled={isBusy}
-            className="rounded-lg px-4 font-bold text-white disabled:opacity-50"
-            style={{ minHeight: 44, minWidth: 56, background: 'var(--accent)' }}
+            className="btn-primary px-4 disabled:opacity-50"
+            style={{ minHeight: 44, minWidth: 56 }}
           />
         </form>
-        <div className="rounded-2xl bg-white p-3">
-          <button type="button" disabled className="rounded-lg border border-neutral-300 px-3 text-neutral-500" style={{ minHeight: 44 }}>
+        <div className="panel p-3">
+          <button type="button" disabled className="btn-glass px-3 text-neutral-500" style={{ minHeight: 44 }}>
             アカウントを発行
           </button>
           <p className="mt-1 text-xs text-neutral-600">Supabase モードでのみ利用できます</p>

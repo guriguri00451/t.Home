@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSummaryText, hasPendingInMonth, summarizeMonth } from './summary'
+import { hasPendingInMonth, summarizeMonth } from './summary'
 import type { Chore, Log, Member, Payout } from './types'
 
 const makeMember = (id: string, name: string, sortOrder: number): Member => ({
@@ -14,13 +14,11 @@ const makeMember = (id: string, name: string, sortOrder: number): Member => ({
   is_active: true,
 })
 
-const makeChore = (id: string, ownerMemberId: string | null): Chore => ({
+const makeChore = (id: string): Chore => ({
   id,
   household_id: 'h',
   name: id,
   icon: '🧹',
-  owner_member_id: ownerMemberId,
-  amount_yen: 50,
   sort_order: 0,
   is_active: true,
 })
@@ -31,7 +29,6 @@ const makeLog = (overrides: Partial<Log>): Log => ({
   household_id: 'h',
   member_id: 'm1',
   chore_id: 'family',
-  request_id: null,
   log_date: '2026-12-10',
   amount_yen: 50,
   status: 'approved',
@@ -54,7 +51,7 @@ const makePayout = (memberId: string): Payout => ({
 })
 
 const members = [makeMember('m1', 'メンバー1', 1), makeMember('m2', 'メンバー2', 2), makeMember('m3', 'メンバー3', 3)]
-const chores = [makeChore('family', null), makeChore('own1', 'm1')]
+const chores = [makeChore('family')]
 
 describe('summarizeMonth', () => {
   it('pending と rejected を承認済み合計に入れない', () => {
@@ -75,23 +72,11 @@ describe('summarizeMonth', () => {
     expect([m1?.pendingYen, m1?.pendingCount]).toEqual([50, 2])
   })
 
-  it('家族家事と自分の家事の回数を承認済みだけで分けて数える', () => {
-    const logs = [
-      makeLog({}),
-      makeLog({}),
-      makeLog({ chore_id: 'own1' }),
-      makeLog({ chore_id: 'own1', status: 'pending' }),
-    ]
+  it('家事の回数は承認済みだけを数える', () => {
+    const logs = [makeLog({}), makeLog({}), makeLog({ status: 'pending' }), makeLog({ status: 'rejected' })]
     const summary = summarizeMonth({ members, chores, logs, payouts: [], month: '2026-12-01' })
     const m1 = summary.members.find((item) => item.memberId === 'm1')
-    expect([m1?.familyChoreCount, m1?.ownChoreCount]).toEqual([2, 1])
-  })
-
-  it('依頼経由の記録は金額に入り、回数には入らない', () => {
-    const logs = [makeLog({ chore_id: null, request_id: 'r1', amount_yen: 100 })]
-    const summary = summarizeMonth({ members, chores, logs, payouts: [], month: '2026-12-01' })
-    const m1 = summary.members.find((item) => item.memberId === 'm1')
-    expect([m1?.approvedTotalYen, m1?.familyChoreCount, m1?.ownChoreCount]).toEqual([100, 0, 0])
+    expect(m1?.choreCount).toBe(2)
   })
 
   it('対象月以外の記録を除外する（月境界）', () => {
@@ -151,56 +136,5 @@ describe('hasPendingInMonth', () => {
   it('approved / rejected だけなら false', () => {
     const settled = [makeLog({ status: 'approved' }), makeLog({ status: 'rejected' })]
     expect(hasPendingInMonth(settled, '2026-12-01')).toBe(false)
-  })
-})
-
-describe('buildSummaryText', () => {
-  const buildLogs = (): Log[] => Array.from({ length: 38 }, () => makeLog({ member_id: 'm1', amount_yen: 50 }))
-
-  // spec 4.2 の例（2,050 / 1,500 / 950 / 4,500）を再現する記録セット。
-  // m1 は家族家事38回=1,900円 + 自分の家事8回=150円（20円×7 + 10円）
-  const specLogs = (): Log[] => {
-    const logs = buildLogs()
-    for (let i = 0; i < 8; i += 1) logs.push(makeLog({ member_id: 'm1', chore_id: 'own1', amount_yen: i < 7 ? 20 : 10 }))
-    for (let i = 0; i < 30; i += 1) logs.push(makeLog({ member_id: 'm2', amount_yen: 50 }))
-    for (let i = 0; i < 19; i += 1) logs.push(makeLog({ member_id: 'm3', amount_yen: 50 }))
-    return logs
-  }
-
-  const expectedText = [
-    '🏠 12月の家事まとめ',
-    'メンバー1：2,050円（家族家事38回・自分の家事8回）',
-    'メンバー2：1,500円（家族家事30回・自分の家事0回）',
-    'メンバー3：950円（家族家事19回・自分の家事0回）',
-    '合計：4,500円',
-  ].join('\n')
-
-  it('spec 4.2 の例文と完全一致する', () => {
-    const logs = specLogs()
-    const summary = summarizeMonth({ members, chores, logs, payouts: [], month: '2026-12-01' })
-    expect(buildSummaryText(summary, members)).toBe(expectedText)
-  })
-
-  it('支払い済みなら末尾に「（支払い済み）」を付ける', () => {
-    const logs = buildLogs()
-    const summary = summarizeMonth({
-      members: [members[0]],
-      chores,
-      logs,
-      payouts: [makePayout('m1')],
-      month: '2026-12-01',
-    })
-    expect(buildSummaryText(summary, members).endsWith('合計：1,900円（支払い済み）')).toBe(true)
-  })
-
-  it('未払いなら「（支払い済み）」を付けない', () => {
-    const summary = summarizeMonth({ members, chores, logs: buildLogs(), payouts: [], month: '2026-12-01' })
-    expect(buildSummaryText(summary, members)).not.toContain('支払い済み')
-  })
-
-  it('pending / rejected はサマリーテキストに入らない', () => {
-    const logs = [makeLog({ amount_yen: 50 }), makeLog({ amount_yen: 70, status: 'pending' }), makeLog({ amount_yen: 90, status: 'rejected' })]
-    const summary = summarizeMonth({ members, chores, logs, payouts: [], month: '2026-12-01' })
-    expect(buildSummaryText(summary, members)).toContain('合計：50円')
   })
 })

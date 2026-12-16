@@ -6,7 +6,6 @@ import type { Snapshot } from '../../repository'
 import { PwaGuideSection, AccountSection } from './AccountSection'
 import { toMessage } from './errors'
 import { MemberForm } from './MemberForm'
-import { OwnChoresSection } from './OwnChoresSection'
 import { ParentSections } from './ParentSections'
 
 export function SettingsScreen() {
@@ -30,9 +29,6 @@ function SettingsBody({ snapshot }: { snapshot: Snapshot }) {
   const actor = snapshot.members.find((member) => member.id === snapshot.actorMemberId)
   if (!actor) return <p role="alert" className="text-sm text-red-700">操作するメンバーが見つかりません</p>
   const isParent = actor.role === 'parent'
-  const ownChores = snapshot.chores
-    .filter((chore) => chore.owner_member_id === actor.id)
-    .sort((a, b) => a.sort_order - b.sort_order)
 
   async function run(action: () => Promise<unknown>, doneMessage: string) {
     setIsBusy(true)
@@ -82,21 +78,6 @@ function SettingsBody({ snapshot }: { snapshot: Snapshot }) {
           />
         </section>
       )}
-
-      <OwnChoresSection
-        chores={ownChores}
-        isBusy={isBusy}
-        onAdd={({ name, icon }) =>
-          void run(
-            () => repository.createChore({ name: name.trim(), icon, owner_member_id: actor.id }),
-            '家事を追加したよ',
-          )
-        }
-        onEdit={(choreId, patch) => void run(() => repository.updateChore(choreId, patch), '保存したよ')}
-        onSetActive={(choreId, isActive) =>
-          void run(() => repository.updateChore(choreId, { is_active: isActive }), isActive ? '再開したよ' : 'お休みにしたよ')
-        }
-      />
 
       <AccountSection />
       <PwaGuideSection />

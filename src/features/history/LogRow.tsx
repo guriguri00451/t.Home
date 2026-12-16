@@ -1,8 +1,8 @@
 import { Check, Undo2, X } from 'lucide-react'
 import { IconButton } from '../../components/IconButton'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { isMemberMonthPaid } from '../../domain/logRules'
-import type { Chore, Log, Member, Payout, Request } from '../../domain/types'
+import type { Chore, Log, Member, Payout } from '../../domain/types'
 import { useRepository } from '../../hooks'
 
 const STATUS_LABEL: Record<Log['status'], { text: string; className: string }> = {
@@ -18,17 +18,17 @@ interface Props {
   actor: Member
   member: Member | undefined
   chore: Chore | undefined
-  request: Request | undefined
   payouts: readonly Payout[]
 }
 
-export function LogRow({ log, actor, member, chore, request, payouts }: Props) {
+export function LogRow({ log, actor, member, chore, payouts }: Props) {
   const repository = useRepository()
   const [isAskingReason, setIsAskingReason] = useState(false)
   const [reason, setReason] = useState('')
   const [errorText, setErrorText] = useState<string | null>(null)
+  const lockReasonId = useId()
 
-  const title = request ? request.title : `${chore?.icon ?? ''} ${chore?.name ?? '（削除された家事）'}`
+  const title = `${chore?.icon ?? ''} ${chore?.name ?? '（削除された家事）'}`
   const status = STATUS_LABEL[log.status]
   const isParent = actor.role === 'parent'
   const isPaidLocked = isMemberMonthPaid(payouts, log.member_id, log.log_date)
@@ -51,31 +51,27 @@ export function LogRow({ log, actor, member, chore, request, payouts }: Props) {
     else void cancel()
   }
 
-  return (
-    <li className={`rounded-lg border p-3 ${log.status === 'rejected' ? 'opacity-50' : ''}`} style={{ borderColor: member?.color }}>
-      <div className="flex items-start justify-between gap-2">
-        <p className={`font-bold ${log.status === 'rejected' ? 'line-through' : ''}`}>{title}</p>
-        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${status.className}`}>{status.text}</span>
-      </div>
-      <p className="text-sm text-neutral-600">
-        {member?.emoji} {member?.name ?? log.member_id}・{log.amount_yen.toLocaleString('en-US')}円
-      </p>
-      {log.status === 'rejected' && log.reject_reason && (
-        <p className="text-xs text-neutral-600">理由：{log.reject_reason}</p>
-      )}
+  const isRejected = log.status === 'rejected'
 
-      {canCancel && !isAskingReason && (
-        <div className="mt-2">
-          <IconButton
-            icon={Undo2}
-            label="取り消す"
-            className="rounded border px-3 disabled:opacity-40"
-            style={{ minHeight: 'var(--tap-height)' }}
-            disabled={isPaidLocked}
-            onClick={onCancelClick}
-          />
-          {isPaidLocked && <p className="mt-1 text-xs text-neutral-600">{PAID_LOCK_REASON}</p>}
-        </div>
+  return (
+    <li className={`border-l-4 py-1.5 pl-2 text-sm ${isRejected ? 'opacity-50' : ''}`} style={{ borderColor: member?.color }}>
+      <div className="flex items-center gap-2">
+        <span className={`min-w-0 flex-1 truncate font-bold ${isRejected ? 'line-through' : ''}`}>{title}</span>
+        {/* 名前は出さず絵文字＋左線の色だけで誰かを示す。読み上げ・ホバー用に名前は残す */}
+        <span className="shrink-0 text-base" role="img" aria-label={member?.name ?? log.member_id} title={member?.name ?? log.member_id}>{member?.emoji}</span>
+        <span className="shrink-0 tabular-nums">{log.amount_yen.toLocaleString('en-US')}円</span>
+        <span className={`shrink-0 rounded-full px-1.5 text-[11px] leading-5 ${status.className}`}>{status.text}</span>
+        {canCancel && !isAskingReason && (
+          // disabled なボタンはホバーイベントを出さないので、ロック理由のツールチップは外側の span に持たせる。
+          // 行を1行に保つため理由は画面には出さず、読み上げ用に sr-only で残す
+          <span className="shrink-0" title={isPaidLocked ? PAID_LOCK_REASON : undefined}>
+            <IconButton icon={Undo2} label="取り消す" iconSize={16} className="h-7 w-7 btn-glass disabled:opacity-40" disabled={isPaidLocked} aria-describedby={isPaidLocked ? lockReasonId : undefined} onClick={onCancelClick} />
+            {isPaidLocked && <span id={lockReasonId} className="sr-only">{PAID_LOCK_REASON}</span>}
+          </span>
+        )}
+      </div>
+      {isRejected && log.reject_reason && (
+        <p className="text-xs text-neutral-600">理由：{log.reject_reason}</p>
       )}
 
       {isAskingReason && (
@@ -85,8 +81,8 @@ export function LogRow({ log, actor, member, chore, request, payouts }: Props) {
             <input className="w-full rounded border px-2" style={{ minHeight: 'var(--tap-height)' }} value={reason} onChange={(event) => setReason(event.target.value)} />
           </label>
           <div className="flex gap-2">
-            <IconButton icon={X} label="やめる" className="flex-1 rounded border" style={{ minHeight: 'var(--tap-height)' }} onClick={() => setIsAskingReason(false)} />
-            <IconButton icon={Check} label="取り消しを確定" className="flex-1 rounded font-bold text-white" style={{ minHeight: 'var(--tap-height)', background: 'var(--accent)' }} onClick={() => void cancel()} />
+            <IconButton icon={X} label="やめる" className="flex-1 btn-glass" style={{ minHeight: 'var(--tap-height)' }} onClick={() => setIsAskingReason(false)} />
+            <IconButton icon={Check} label="取り消しを確定" className="flex-1 btn-primary" style={{ minHeight: 'var(--tap-height)' }} onClick={() => void cancel()} />
           </div>
         </div>
       )}

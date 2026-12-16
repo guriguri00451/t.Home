@@ -3,13 +3,16 @@ export type DateString = string
 export type IsoTimestamp = string
 
 export type Role = 'parent' | 'child'
-export type RequestStatus = 'open' | 'reported' | 'done' | 'cancelled'
 export type LogStatus = 'pending' | 'approved' | 'rejected'
 
 export interface Household {
   id: string
   name: string
   require_approval: boolean
+  /** 自分が当番の家事の金額（円） */
+  own_duty_amount_yen: number
+  /** 他の人が当番、または誰の当番でもない家事の金額（円） */
+  other_amount_yen: number
   created_at: IsoTimestamp
 }
 
@@ -30,36 +33,40 @@ export interface Chore {
   household_id: string
   name: string
   icon: string
-  /** null＝家族の家事。値あり＝そのメンバーだけが記録できる個人の家事 */
-  owner_member_id: string | null
-  amount_yen: number
   sort_order: number
   is_active: boolean
+  /** いつやる家事か。予定表示だけに使い、記録のルール・金額には影響しない。未設定・null＝決まっていない */
+  schedule?: ChoreSchedule | null
 }
 
-export interface Request {
+export type ChoreSchedule =
+  | { kind: 'daily' }
+  | { kind: 'weekly'; weekdays: Weekday[] }
+  /** 月末を超える日（31日など）はその月の末日に寄せる */
+  | { kind: 'monthly'; day: number }
+  /** その日だけの家事。誰かが記録したら終わり（重複判定は logRules.findDuplicateLog） */
+  | { kind: 'once'; date: DateString }
+
+/**
+ * 曜日ごとの当番表。記録のルール・金額には影響しない「予定」だけの情報。
+ * 同じ家事・同じ曜日に当番は1人（なしの場合は行を持たない）。
+ */
+export interface Duty {
   id: string
   household_id: string
-  created_by: string
-  /** null なら「誰でも」（早い者勝ち） */
-  assignee_id: string | null
-  title: string
-  note: string | null
-  reward_yen: number
-  due_date: DateString | null
-  status: RequestStatus
-  claimed_by: string | null
-  created_at: IsoTimestamp
+  chore_id: string
+  /** JST の曜日。0=日 … 6=土 */
+  weekday: Weekday
+  member_id: string
 }
+
+export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6
 
 export interface Log {
   id: string
   household_id: string
   member_id: string
-  /** 依頼経由の記録は null */
-  chore_id: string | null
-  /** 依頼経由の記録のみ */
-  request_id: string | null
+  chore_id: string
   log_date: DateString
   amount_yen: number
   status: LogStatus

@@ -27,22 +27,25 @@ function setup(actorMemberId: string) {
 }
 
 describe('今日画面', () => {
-  it('子がカードを1タップすると確認待ちになり、確認待ち額が出る', async () => {
+  it('子がカードを1タップすると確認待ちになる', async () => {
     setup(CHILD_A)
     await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
     const card = await screen.findByTestId('chore-card-chore-family-1')
     expect(within(card).getByText(/確認待ち/)).toBeInTheDocument()
-    expect(screen.getByText('確認待ち +50円')).toBeInTheDocument()
-    expect(screen.getByText('今月 0円')).toBeInTheDocument()
   })
 
-  it('親が記録すると +50円 が出て、合計に入る', async () => {
+  it('親が記録すると +50円 が出る', async () => {
     setup(SEED_PARENT_ID)
     await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
-    expect(await screen.findByText('今月 50円')).toBeInTheDocument()
-    const card = screen.getByTestId('chore-card-chore-family-1')
-    expect(within(card).getByText('+50円')).toBeInTheDocument()
-    expect(screen.queryByText(/確認待ち \+/)).not.toBeInTheDocument()
+    const card = await screen.findByTestId('chore-card-chore-family-1')
+    expect(await within(card).findByText('+50円')).toBeInTheDocument()
+  })
+
+  it('親が記録しても上のバナーには +50円 を出さない', async () => {
+    setup(SEED_PARENT_ID)
+    await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+    await within(await screen.findByTestId('chore-card-chore-family-1')).findByText('+50円')
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 
   it('他の人が記録済みのカードは「○○がやったよ」で押せない', async () => {
@@ -90,19 +93,30 @@ describe('今日画面', () => {
     expect(await screen.findByText(/今日の家事コンプリート！/)).toBeInTheDocument()
   })
 
-  it('お願いを「やった！」で報告すると確認待ちになる', async () => {
+  it('「1回だけ」の家事は日付つきで残りに出る', async () => {
     const { repositoryFor } = setup(CHILD_A)
     await screen.findByRole('button', { name: /洗濯を記録する/ })
-    await repositoryFor(SEED_PARENT_ID).createRequest({ title: '車を洗う', rewardYen: 300 })
-    await userEvent.click(await screen.findByRole('button', { name: '車を洗うをやった！' }))
-    expect(await screen.findByRole('button', { name: '車を洗うの報告を取り消す' })).toBeInTheDocument()
-    expect(screen.getByText('確認待ち +300円')).toBeInTheDocument()
+    await repositoryFor(SEED_PARENT_ID).createChore({
+      name: '窓拭き', icon: '🪟', schedule: { kind: 'once', date: '2026-12-20' },
+    })
+    expect(await screen.findByRole('button', { name: /窓拭きを記録する（50円）/ })).toBeInTheDocument()
+    expect(screen.getByText(/1回だけ（12\/20）/)).toBeInTheDocument()
   })
 
-  it('親には「やった！」を出さず、他の子の個人の家事も出さない', async () => {
-    const { repositoryFor } = setup(SEED_PARENT_ID)
+  it('「1回だけ」の家事は前の日に誰かがやっていたら出ない', async () => {
+    const { repositoryFor } = setup(CHILD_A)
     await screen.findByRole('button', { name: /洗濯を記録する/ })
-    await repositoryFor(SEED_PARENT_ID).createRequest({ title: '車を洗う', rewardYen: 300 })
+    const chore = await repositoryFor(SEED_PARENT_ID).createChore({
+      name: '窓拭き', icon: '🪟', schedule: { kind: 'once', date: '2026-12-10' },
+    })
+    await repositoryFor(SEED_PARENT_ID).recordLog({ choreId: chore.id, logDate: '2026-12-10' })
+    await screen.findByRole('button', { name: /洗濯を記録する/ })
+    expect(screen.queryByRole('button', { name: /窓拭き/ })).not.toBeInTheDocument()
+  })
+
+  it('親には「やった！」を出さない', async () => {
+    setup(SEED_PARENT_ID)
+    await screen.findByRole('button', { name: /洗濯を記録する/ })
     expect(screen.queryByRole('button', { name: /やった！/ })).not.toBeInTheDocument()
   })
 
@@ -119,6 +133,34 @@ describe('今日画面', () => {
     const log = await repositoryFor(CHILD_A).recordLog({ choreId: 'chore-family-1' })
     await repositoryFor(SEED_PARENT_ID).approveLog(log.id)
     expect(await screen.findByText('承認されたよ')).toBeInTheDocument()
-    expect(screen.getByText('今月 50円')).toBeInTheDocument()
+  })
+
+  it('残りの家事は自分の当番が先頭に来て、当番であることが出る', async () => {
+    setup(CHILD_A) // 2026-12-13（日）は掃除が CHILD_A の当番
+    const remaining = await screen.findByRole('region', { name: '今日の家事' })
+    const [first] = within(remaining).getAllByRole('button', { name: /を記録する/ })
+    expect(first).toHaveAccessibleName(/^掃除を記録する/)
+  })
+
+  it('記録した家事は残りの家事から完了へ移る', async () => {
+    setup(CHILD_A)
+    await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+    const done = await screen.findByRole('region', { name: '今日の家事' })
+    expect(within(done).getByTestId('chore-card-chore-family-1')).toBeInTheDocument()
+  })
+
+  it('親は自分が記録した家事を、承認済みでも取り消して残りに戻せる', async () => {
+    setup(SEED_PARENT_ID)
+    await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+    await userEvent.click(await screen.findByRole('button', { name: '取り消す' }))
+    expect(await screen.findByRole('button', { name: /洗濯を記録する/ })).toBeInTheDocument()
+  })
+
+  it('子は承認済みの家事を取り消せない', async () => {
+    const { repositoryFor } = setup(CHILD_A)
+    const log = await repositoryFor(CHILD_A).recordLog({ choreId: 'chore-family-1' })
+    await repositoryFor(SEED_PARENT_ID).approveLog(log.id)
+    await screen.findByText('承認されたよ')
+    expect(screen.queryByRole('button', { name: '取り消す' })).not.toBeInTheDocument()
   })
 })

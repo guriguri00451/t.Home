@@ -1,7 +1,6 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildSummaryText, summarizeMonth } from '../../domain/summary'
 import { RepositoryProvider } from '../../hooks'
 import { LocalRepository, SEED_CHILD_IDS, SEED_PARENT_ID } from '../../repository'
 import type { KeyValueStorage } from '../../repository'
@@ -57,27 +56,6 @@ describe('MonthScreen', () => {
 
     expect(await screen.findByLabelText('家全体の合計')).toHaveTextContent(`${approved.amount_yen.toLocaleString('en-US')}円`)
     expect(screen.getByText(/確認待ち 1件/)).toBeInTheDocument()
-  })
-
-  it('copies text identical to buildSummaryText output', async () => {
-    const { parent, childA } = setup()
-    const log = await childA.recordLog({ choreId: WASHING })
-    await parent.approveLog(log.id)
-    // userEvent.setup() が navigator.clipboard を差し替えるので、setup の後に spy する
-    const user = userEvent.setup({ advanceTimers: () => {} })
-    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
-    renderScreen(parent)
-    await screen.findByLabelText('家全体の合計')
-
-    const snapshot = await parent.getSnapshot()
-    const expected = buildSummaryText(
-      summarizeMonth({ ...snapshot, month: '2026-12-01' }),
-      snapshot.members,
-    )
-    await user.click(screen.getByRole('button', { name: '月末サマリーをコピー' }))
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expected))
-    expect(await screen.findByRole('status')).toHaveTextContent('コピーしたよ')
   })
 
   it('ranks the top earner first with a paid badge after markPaid', async () => {

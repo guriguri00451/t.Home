@@ -33,33 +33,12 @@ describe('設定画面', () => {
     expect(snapshot.members.find((member) => member.id === SEED_PARENT_ID)?.role).toBe('parent')
   })
 
-  it('子の画面には金額の入力欄がなく、金額は表示だけ', async () => {
+  it('子の画面には家事の追加・編集がない', async () => {
     setup(CHILD_A)
-    const amount = await screen.findByTestId('chore-amount-chore-personal-2')
-    expect(amount).toHaveTextContent('20円')
-    expect(screen.queryByLabelText(/金額/)).not.toBeInTheDocument()
+    await screen.findByRole('button', { name: 'ログアウト' })
+    expect(screen.queryByRole('region', { name: '自分の家事' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: '自分の家事を追加' })).not.toBeInTheDocument()
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
-  })
-
-  it('子が追加した家事は20円固定になる', async () => {
-    const repository = setup(CHILD_A)
-    await userEvent.type(await screen.findByLabelText('新しい家事の名前'), '犬の散歩')
-    await userEvent.click(screen.getByRole('button', { name: '家事を追加' }))
-    const snapshot = await vi.waitFor(async () => {
-      const current = await repository.getSnapshot()
-      expect(current.chores.some((chore) => chore.name === '犬の散歩')).toBe(true)
-      return current
-    })
-    expect(snapshot.chores.find((chore) => chore.name === '犬の散歩')?.amount_yen).toBe(20)
-  })
-
-  it('子が自分の家事をお休みにできる', async () => {
-    const repository = setup(CHILD_A)
-    await userEvent.click(await screen.findByRole('button', { name: /をお休みにする/ }))
-    await vi.waitFor(async () => {
-      const current = await repository.getSnapshot()
-      expect(current.chores.find((chore) => chore.id === 'chore-personal-2')?.is_active).toBe(false)
-    })
   })
 
   it('子にはメンバー管理も承認制もなく、ログアウトは無効', async () => {

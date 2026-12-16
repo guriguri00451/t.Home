@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RepositoryProvider } from '../../hooks'
 import { LocalRepository, SEED_CHILD_IDS, SEED_PARENT_ID } from '../../repository'
@@ -74,72 +74,108 @@ describe('管理画面 承認待ち', () => {
   })
 })
 
-describe('管理画面 お願い', () => {
-  async function openRequests(renderAdmin: () => unknown) {
-    renderAdmin()
-    await userEvent.click(await screen.findByRole('button', { name: 'お願い' }))
-  }
-
-  it('お願いを作成すると一覧に出る', async () => {
-    const { parent, renderAdmin } = setup()
-    await openRequests(renderAdmin)
-    await userEvent.type(screen.getByLabelText('タイトル'), 'お風呂掃除')
-    await userEvent.type(screen.getByLabelText('報酬（円）'), '100')
-    await userEvent.selectOptions(screen.getByLabelText('担当'), CHILD_A)
-    await userEvent.click(screen.getByRole('button', { name: 'お願いを作成' }))
-    const list = within(await screen.findByRole('region', { name: 'お願い一覧' }))
-    expect(await list.findByText('お風呂掃除')).toBeInTheDocument()
-    expect((await parent.getSnapshot()).requests[0]).toMatchObject({ reward_yen: 100, assignee_id: CHILD_A })
-  })
-
-  it('タイトルが空だと作成されずエラーが出る', async () => {
-    const { parent, renderAdmin } = setup()
-    await openRequests(renderAdmin)
-    await userEvent.type(screen.getByLabelText('報酬（円）'), '100')
-    await userEvent.click(screen.getByRole('button', { name: 'お願いを作成' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('タイトル')
-    expect((await parent.getSnapshot()).requests).toHaveLength(0)
-  })
-
-  it('取り下げるとステータスが取り下げになり、取り下げボタンが消える', async () => {
-    const { parent, renderAdmin } = setup()
-    const request = await parent.createRequest({ title: '窓拭き', rewardYen: 80 })
-    await openRequests(renderAdmin)
-    await userEvent.click(await screen.findByRole('button', { name: '取り下げ' }))
-    await screen.findByText(/取り下げ ・/)
-    expect(screen.queryByRole('button', { name: '取り下げ' })).not.toBeInTheDocument()
-    expect((await parent.getSnapshot()).requests.find((r) => r.id === request.id)?.status).toBe('cancelled')
-  })
-
-  it('複製すると同じ内容の受付中のお願いが増える', async () => {
-    const { parent, renderAdmin } = setup()
-    await parent.createRequest({ title: '窓拭き', rewardYen: 80, assigneeId: CHILD_B })
-    await openRequests(renderAdmin)
-    await userEvent.click(await screen.findByRole('button', { name: '複製' }))
-    const requests = (await parent.getSnapshot()).requests
-    expect(requests).toHaveLength(2)
-    expect(requests[1]).toMatchObject({ title: '窓拭き', reward_yen: 80, assignee_id: CHILD_B, status: 'open' })
-  })
-
-  it('絞り込みで取り下げ済みだけを表示できる', async () => {
-    const { parent, renderAdmin } = setup()
-    const withdrawn = await parent.createRequest({ title: '窓拭き', rewardYen: 80 })
-    await parent.withdrawRequest(withdrawn.id)
-    await parent.createRequest({ title: '買い物', rewardYen: 50 })
-    await openRequests(renderAdmin)
-    await userEvent.selectOptions(await screen.findByLabelText('絞り込み'), 'cancelled')
-    expect(screen.getByText('窓拭き')).toBeInTheDocument()
-    expect(screen.queryByText('買い物')).not.toBeInTheDocument()
-  })
-})
-
 describe('管理画面 セグメント', () => {
-  it('4つのセグメントがあり、支払いと家事の枠に切り替えられる', async () => {
+  it('3つのセグメントがあり、支払いと家事の枠に切り替えられる', async () => {
     const { renderAdmin } = setup()
     renderAdmin()
     const group = await screen.findByRole('group', { name: '管理メニュー' })
-    expect(within(group).getAllByRole('button')).toHaveLength(4)
+    expect(within(group).getAllByRole('button')).toHaveLength(3)
     await userEvent.click(within(group).getByRole('button', { name: '支払い' }))
     expect(within(group).getByRole('button', { name: '支払い' })).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+describe('管理画面 家事の頻度', () => {
+  it('毎週・曜日を選んで保存すると家事に頻度が入る', async () => {
+    const { parent, renderAdmin } = setup()
+    renderAdmin()
+    await userEvent.click(await screen.findByRole('button', { name: '家事と金額' }))
+    const section = await screen.findByRole('region', { name: '家事' })
+    await userEvent.click(within(section).getAllByRole('button', { name: '編集' })[0])
+    // 「家事を追加」フォームにも同じ頻度ボタンがあるので、編集中のカードの中に絞る
+    const editing = within(within(section).getByRole('button', { name: '保存' }).closest('li') as HTMLElement)
+    await userEvent.click(editing.getByRole('button', { name: '毎週' }))
+    await userEvent.click(editing.getByRole('button', { name: '月' }))
+    await userEvent.click(editing.getByRole('button', { name: '保存' }))
+    await screen.findByText('毎週 月')
+    const chore = (await parent.getSnapshot()).chores.find((c) => c.id === 'chore-family-1')
+    expect(chore?.schedule).toEqual({ kind: 'weekly', weekdays: [1] })
+  })
+
+  it('家事の追加で「1回だけ」を日付つきで作れる', async () => {
+    const { parent, renderAdmin } = setup()
+    renderAdmin()
+    await userEvent.click(await screen.findByRole('button', { name: '家事と金額' }))
+    const form = within(await screen.findByRole('region', { name: '家事を追加' }))
+    await userEvent.type(form.getByLabelText('新しい家事の名前'), '窓拭き')
+    await userEvent.click(form.getByRole('button', { name: '1回だけ' }))
+    await userEvent.type(form.getByLabelText('1回だけの日付'), '2026-12-20')
+    await userEvent.click(form.getByRole('button', { name: '追加' }))
+    await waitFor(async () => {
+      const created = (await parent.getSnapshot()).chores.find((chore) => chore.name === '窓拭き')
+      expect(created).toMatchObject({ schedule: { kind: 'once', date: '2026-12-20' } })
+    })
+  })
+
+  it('1回だけで日付が空のままだと追加されずエラーが出る', async () => {
+    const { parent, renderAdmin } = setup()
+    renderAdmin()
+    await userEvent.click(await screen.findByRole('button', { name: '家事と金額' }))
+    const form = within(await screen.findByRole('region', { name: '家事を追加' }))
+    await userEvent.type(form.getByLabelText('新しい家事の名前'), '窓拭き')
+    await userEvent.click(form.getByRole('button', { name: '1回だけ' }))
+    await userEvent.click(form.getByRole('button', { name: '追加' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('頻度')
+    expect((await parent.getSnapshot()).chores.some((chore) => chore.name === '窓拭き')).toBe(false)
+  })
+})
+
+describe('管理画面 当番表', () => {
+  // seed：洗濯の月曜は CHILD_A（メンバー2）の当番
+  async function openDutyCell(cellName: RegExp) {
+    await userEvent.click(await screen.findByRole('button', { name: '家事と金額' }))
+    await userEvent.click(screen.getByRole('button', { name: cellName }))
+    return screen.getByRole('group', { name: /曜日の家事$/ })
+  }
+
+  const ownerOf = async (parent: Repository, choreId: string, weekday: number) =>
+    (await parent.getSnapshot()).duties.find((duty) => duty.chore_id === choreId && duty.weekday === weekday)?.member_id
+
+  it('マスに担当する家事が出る', async () => {
+    const { renderAdmin } = setup()
+    renderAdmin()
+    await userEvent.click(await screen.findByRole('button', { name: '家事と金額' }))
+
+    expect(screen.getByRole('button', { name: 'メンバー2 月曜日の当番：洗濯' })).toBeInTheDocument()
+  })
+
+  it('空いている家事を選ぶとそのメンバーの当番になる', async () => {
+    const { parent, renderAdmin } = setup()
+    renderAdmin()
+    const picker = await openDutyCell(/^メンバー2 水曜日の当番/)
+
+    await userEvent.click(within(picker).getByRole('button', { name: /洗濯/ }))
+
+    await waitFor(async () => expect(await ownerOf(parent, 'chore-family-1', 3)).toBe(CHILD_A))
+  })
+
+  it('自分の当番の家事をもう一度押すと解除される', async () => {
+    const { parent, renderAdmin } = setup()
+    renderAdmin()
+    const picker = await openDutyCell(/^メンバー2 月曜日の当番/)
+
+    await userEvent.click(within(picker).getByRole('button', { name: /洗濯/, pressed: true }))
+
+    await waitFor(async () => expect(await ownerOf(parent, 'chore-family-1', 1)).toBeUndefined())
+  })
+
+  it('他の人の当番の家事を選ぶと付け替えになる', async () => {
+    const { parent, renderAdmin } = setup()
+    renderAdmin()
+    const picker = await openDutyCell(/^メンバー3 月曜日の当番/)
+
+    await userEvent.click(within(picker).getByRole('button', { name: /洗濯.*メンバー2から/ }))
+
+    await waitFor(async () => expect(await ownerOf(parent, 'chore-family-1', 1)).toBe(CHILD_B))
   })
 })

@@ -1,7 +1,32 @@
 @import 'tailwindcss';
 
-/* ロール別テーマ変数。コンポーネントは共通で、演出の強さ・余白・タップ領域だけ切り替える（architecture.md 5） */
+/* Tailwind のグレーを紺寄りに置き換える。画面ごとの text-neutral-* などを書き換えずに全体の色味を揃えるため */
+@theme {
+  --color-neutral-50: #f3f7f6;
+  --color-neutral-100: #e9f0ee;
+  --color-neutral-200: #dce8e1;
+  --color-neutral-300: #c3d3cc;
+  --color-neutral-400: #93a5b5;
+  --color-neutral-500: #5b6f86;
+  --color-neutral-600: #475b73;
+  --color-neutral-700: #34485f;
+}
+
+/*
+ * テーマは「通帳とはんこ」。家事でお金が貯まるアプリなので、銀行の通帳の罫線・コインの金色・承認のはんこの朱色を
+ * モチーフにしている。朱色ははんこ（済・待）にだけ使い、他の場所では使わない。
+ */
 :root {
+  --paper: #f4f8f5;
+  --paper-line: #dce8e1;
+  --ink: #1f3550;
+  --ink-soft: #5b6f86;
+  --coin: #e9b43c;
+  --coin-deep: #b9821a;
+  --hanko: #d2432a;
+  --card: #ffffff;
+
+  /* ロール別テーマ変数。コンポーネントは共通で、演出の強さ・余白・タップ領域だけ切り替える（architecture.md 5） */
   --accent: #2f855a;
   --effect-strength: 0.4;
   --page-gap: 0.75rem;
@@ -9,8 +34,8 @@
 }
 [data-role='child'] {
   --effect-strength: 1;
-  --page-gap: 1.25rem;
-  --tap-height: 64px;
+  --page-gap: 1rem;
+  --tap-height: 56px;
   --accent: var(--member-color, #dd6b20);
 }
 [data-role='parent'] {
@@ -20,7 +45,14 @@
   --accent: #2f855a;
 }
 
-body { margin: 0; background: #f5f5f4; color: #1c1917; }
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: 'M PLUS Rounded 1c', system-ui, sans-serif;
+  /* 通帳の横罫 */
+  background-color: var(--paper);
+  background-image: repeating-linear-gradient(to bottom, transparent 0 31px, var(--paper-line) 31px 32px);
+}
 
 /* スマホ幅が基準。PC 幅は中央寄せの1カラム */
 .app-shell {
@@ -29,17 +61,179 @@ body { margin: 0; background: #f5f5f4; color: #1c1917; }
   min-height: 100dvh;
   max-width: 36rem;
   margin: 0 auto;
-  background: #fff;
 }
+.app-header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--paper) 88%, transparent); backdrop-filter: blur(8px); }
 .demo-bar { background: #fffbeb; border-bottom: 1px solid #fde68a; }
-.app-main { flex: 1; padding: var(--page-gap); padding-bottom: calc(var(--tap-height) + 1.5rem); }
-.tab-bar {
-  position: fixed; bottom: 0; left: 0; right: 0;
-  background: #fff; border-top: 1px solid #e7e5e4;
-}
-.tab-button { min-height: var(--tap-height); }
+.app-main { flex: 1; padding: var(--page-gap); padding-bottom: calc(var(--tap-height) + 2.5rem); }
 
-/* 管理画面だけ PC 幅で広げて2カラムを成立させる。スマホ幅は変えない */
-@media (min-width: 1024px) {
-  .app-shell:has(.admin-wide) { max-width: 64rem; }
+/* タブバーは画面下に浮かせた1本のピル。選択中のタブだけ背景を敷く */
+.tab-bar {
+  position: fixed; bottom: 0.5rem; left: 0.75rem; right: 0.75rem; z-index: 20;
+  max-width: 34rem; margin: 0 auto;
+  background: var(--card); border: 1px solid var(--paper-line); border-radius: 999px; padding: 0.25rem;
+  box-shadow: 0 6px 20px -4px color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.tab-button { min-height: var(--tap-height); border-radius: 999px; color: var(--ink-soft); transition: background-color 0.2s, color 0.2s; }
+.tab-button[aria-current='page'] { background: var(--accent); color: #fff; }
+.tab-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* メインのタブバーの真上に積む。タブバーは不透明の白、こちらはすりガラスにして階層の違いを出す */
+.admin-subbar {
+  position: fixed; left: 0.75rem; right: 0.75rem; z-index: 19; bottom: calc(var(--tap-height) + 1.25rem);
+  max-width: 34rem; margin: 0 auto; border-radius: 999px;
+  background: rgb(255 255 255 / 0.7);
+  backdrop-filter: blur(12px) saturate(1.4); -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  border: 1px solid var(--paper-line);
+  box-shadow: inset 0 1px 1px white, 0 4px 18px -6px color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.admin-subbar button { border-radius: 999px; }
+.app-shell:has(.admin-subbar) .app-main { padding-bottom: calc(var(--tap-height) * 2 + 3.5rem); }
+
+
+/* ホームの「今月の通帳」パネル。アプリで一番目立たせる場所なので、ここだけ紙の上に一段浮かせる */
+.passbook {
+  background: var(--card);
+  border-radius: 1.25rem;
+  border: 1px solid var(--paper-line);
+  box-shadow: 0 1px 0 var(--paper-line), 0 10px 24px -12px color-mix(in srgb, var(--accent) 45%, transparent);
+  position: relative;
+  overflow: hidden;
+}
+.passbook::before {
+  /* 通帳の表紙の帯。メンバー色で「自分の通帳」に見せる */
+  content: ''; position: absolute; inset: 0 0 auto 0; height: 6px; background: var(--accent);
+}
+
+/*
+ * 家事カードはすりガラスの丸いピル。下に落ちる影は付けず、縁の白いハイライトと
+ * 全体にぼかした淡い影だけで「浮いたガラス」に見せる
+ */
+.glass-card {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.5));
+  backdrop-filter: blur(12px) saturate(1.4);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, white);
+  box-shadow:
+    inset 0 1px 1px rgb(255 255 255 / 0.95),
+    inset 0 -6px 12px -6px color-mix(in srgb, var(--accent) 18%, transparent),
+    0 4px 18px -6px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+/* 光沢。上半分に白い反射の帯を重ねる。中身より後ろに置くため z-index を下げる */
+.glass-card::before {
+  content: '';
+  position: absolute; inset: 1px 1.25rem auto 1.25rem; height: 48%;
+  border-radius: 999px 999px 40% 40% / 999px 999px 100% 100%;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0));
+  pointer-events: none;
+  z-index: -1;
+}
+/* 済んだ家事は同じガラスを曇らせて、色味と影を抜く */
+.glass-card-done {
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.3));
+  border-color: var(--paper-line);
+  box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.9);
+}
+.glass-card-done::before { opacity: 0.6; }
+/*
+ * 記録すると TaskCard（押下中は scale 0.98）から DoneCard へ別コンポーネントに入れ替わる。
+ * DoneCard が 1.0 で現れると「縮んだ後にポンと膨らむ」ので、押下中と同じ 0.98 から始めてなめらかに収める。
+ * opacity は動かさない（薄くなってから戻る「一周」が目障りだった）。
+ * この 0.98 は TaskCard の active:scale-[0.98] と揃えること
+ */
+.glass-card-done { animation: card-settle 0.28s ease-out both; }
+@keyframes card-settle { from { transform: scale(0.98); } to { transform: scale(1); } }
+.glass-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* アイコンを入れるガラス玉。左上の照りで球っぽく見せる */
+.glass-bubble {
+  background:
+    radial-gradient(ellipse 45% 30% at 38% 18%, rgb(255 255 255 / 0.98), transparent 70%),
+    radial-gradient(circle at 70% 85%, rgb(255 255 255 / 0.5), transparent 40%),
+    color-mix(in srgb, var(--accent) 16%, white);
+  box-shadow: inset 0 -3px 6px color-mix(in srgb, var(--accent) 20%, transparent), inset 0 1px 1px white;
+}
+
+/*
+ * 画面共通のガラス部品。家事カード（.glass-card）と同じ質感を、パネル・ボタン・入力欄にも使う。
+ * 主ボタンの光沢は ::after で重ねる：インラインの background 指定があっても光沢が消えないように
+ */
+.panel {
+  border-radius: 1.5rem;
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.6));
+  backdrop-filter: blur(12px) saturate(1.3); -webkit-backdrop-filter: blur(12px) saturate(1.3);
+  border: 1px solid var(--paper-line);
+  box-shadow: inset 0 1px 1px white, 0 6px 20px -10px color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.panel-dialog { background: rgb(255 255 255 / 0.95); box-shadow: inset 0 1px 1px white, 0 20px 50px -12px rgb(0 0 0 / 0.35); }
+
+.btn-primary, .btn-danger, .btn-glass {
+  position: relative; overflow: hidden; isolation: isolate;
+  border-radius: 999px; font-weight: 700;
+  transition: transform 0.15s;
+}
+.btn-primary:active:not(:disabled), .btn-danger:active:not(:disabled), .btn-glass:active:not(:disabled) { transform: scale(0.97); }
+.btn-primary { background: var(--accent); color: #fff; box-shadow: 0 4px 14px -6px var(--accent), inset 0 -3px 6px rgb(0 0 0 / 0.15); }
+.btn-danger { background: #b42318; color: #fff; box-shadow: 0 4px 14px -6px #b42318, inset 0 -3px 6px rgb(0 0 0 / 0.15); }
+.btn-primary::after, .btn-danger::after, .btn-glass::after {
+  content: ''; position: absolute; inset: 1px 0.75rem auto; height: 50%;
+  border-radius: 999px 999px 40% 40% / 999px 999px 100% 100%;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0));
+  pointer-events: none; z-index: -1;
+}
+.btn-primary::after, .btn-danger::after {
+  /* 色の濃いボタンは白い帯が強く出すぎるので、細く薄くする */
+  z-index: 0; inset: 2px 1.5rem auto; height: 38%;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0));
+}
+.btn-primary > *, .btn-danger > * { position: relative; z-index: 1; }
+.btn-glass {
+  font-weight: 500;
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.6));
+  border: 1px solid var(--paper-line); color: var(--ink);
+  box-shadow: inset 0 1px 1px white, inset 0 -3px 6px -3px color-mix(in srgb, var(--ink) 15%, transparent);
+}
+.btn-glass[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.btn-primary:focus-visible, .btn-danger:focus-visible, .btn-glass:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 入力欄は全画面で共通。Tailwind の rounded / border より優先させたいのでレイヤー外に置いている */
+input:not([type='checkbox']):not([type='radio']):not([type='color']), select, textarea {
+  border-radius: 0.875rem;
+  border: 1px solid var(--paper-line);
+  background: rgb(255 255 255 / 0.85);
+  box-shadow: inset 0 2px 4px -2px color-mix(in srgb, var(--ink) 20%, transparent);
+  color: var(--ink);
+}
+input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* 金額のコイン型チップ */
+.coin-chip {
+  display: inline-flex; align-items: center; gap: 0.25rem;
+  padding: 0.125rem 0.625rem; border-radius: 999px;
+  background: linear-gradient(180deg, #fbd877, var(--coin));
+  color: #5a3c05; font-weight: 800; font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 -2px 0 var(--coin-deep);
+}
+
+/* はんこ。押した瞬間だけ少し大きく傾いて落ちてくる（記録した、という操作への応答） */
+.hanko {
+  display: inline-grid; place-items: center;
+  width: 2.25rem; height: 2.25rem; border-radius: 999px;
+  border: 2.5px solid var(--hanko); color: var(--hanko);
+  font-weight: 800; font-size: 0.95rem; line-height: 1;
+  transform: rotate(-12deg);
+  animation: hanko-press 0.35s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+.hanko[data-pending='true'] { border-style: dashed; opacity: 0.7; }
+@keyframes hanko-press {
+  from { transform: rotate(-30deg) scale(1.8); opacity: 0; }
+  to { transform: rotate(-12deg) scale(1); opacity: 1; }
+}
+
+.coin-jar-fill { transition: transform 0.8s cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hanko, .glass-card-done, .coin-jar-fill, .tab-button, .btn-primary, .btn-danger, .btn-glass { animation: none; transition: none; }
 }

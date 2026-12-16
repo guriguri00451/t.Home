@@ -29,7 +29,7 @@ export function MemberForm({ member, canEditIdentity, isBusy, onSave }: Props) {
 
   return (
     <form
-      className="space-y-2 rounded-2xl bg-white p-3"
+      className="space-y-2 panel p-3"
       aria-label={`${member.name}の設定`}
       onSubmit={(event) => {
         event.preventDefault()
@@ -87,8 +87,8 @@ export function MemberForm({ member, canEditIdentity, isBusy, onSave }: Props) {
         icon={Check}
         label={label('設定を保存')}
         disabled={isBusy}
-        className="rounded-lg px-4 font-bold text-white disabled:opacity-50"
-        style={{ minHeight: 44, minWidth: 56, background: 'var(--accent)' }}
+        className="btn-primary px-4 disabled:opacity-50"
+        style={{ minHeight: 44, minWidth: 56 }}
       />
     </form>
   )

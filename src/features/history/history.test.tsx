@@ -45,31 +45,51 @@ describe('HistoryScreen', () => {
     vi.useRealTimers()
   })
 
-  it('groups logs by date, newest first', async () => {
+  it('shows the selected week grouped by date, newest first', async () => {
     const { childA } = setup()
     await childA.recordLog({ choreId: WASHING, logDate: '2026-12-11' })
     await childA.recordLog({ choreId: WASHING, logDate: '2026-12-13' })
+    const user = newUser()
     renderScreen(childA)
 
-    const headings = await screen.findAllByRole('heading', { level: 2 })
-    expect(headings.map((heading) => heading.textContent)).toEqual(['12月13日(日)', '12月11日(金)'])
+    await user.click(await screen.findByRole('button', { name: '12月13日〜19日の週を見る' }))
+    expect(within(screen.getByRole('region', { name: '選んだ週の記録' })).queryByText('12月13日(日)')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '12月6日〜12日の週を見る' }))
+    const week = screen.getByRole('region', { name: '選んだ週の記録' })
+    expect(within(week).getAllByRole('heading', { level: 4 }).map((heading) => heading.textContent)).toEqual(['12月11日(金)'])
   })
 
-  it('offers only today through 7 days ago as backfill dates', async () => {
+  it('shows only the tapped day in the day detail', async () => {
     const { childA } = setup()
+    await childA.recordLog({ choreId: WASHING, logDate: '2026-12-11' })
+    const user = newUser()
     renderScreen(childA)
-    const dateSelect = await screen.findByLabelText('日付')
 
-    const labels = within(dateSelect).getAllByRole('option').map((option) => option.textContent)
-    expect(labels).toHaveLength(8)
-    expect(labels[0]).toBe('12月13日(日)')
-    expect(labels).not.toContain('12月5日(土)') // 8日前
+    await user.click(await screen.findByRole('button', { name: '11日を見る' }))
+
+    expect(within(screen.getByRole('region', { name: '選んだ日の記録' })).getByText(/洗濯/)).toBeInTheDocument()
+  })
+
+  it('offers backfill only from today to 7 days ago', async () => {
+    const { childA } = setup()
+    const user = newUser()
+    renderScreen(childA)
+    expect(await screen.findByRole('button', { name: '押し忘れを記録' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '6日を見る' })) // 7日前
+    expect(screen.getByRole('button', { name: '押し忘れを記録' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '5日を見る' })) // 8日前
+    expect(screen.queryByRole('button', { name: '押し忘れを記録' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '14日を見る' })) // 明日
+    expect(screen.queryByRole('button', { name: '押し忘れを記録' })).not.toBeInTheDocument()
   })
 
   it('does not let a child choose who did the chore', async () => {
     const { childA } = setup()
+    const user = newUser()
     renderScreen(childA)
-    await screen.findByLabelText('日付')
+    await user.click(await screen.findByRole('button', { name: '押し忘れを記録' }))
 
     expect(screen.queryByLabelText('やった人')).not.toBeInTheDocument()
   })
@@ -78,12 +98,14 @@ describe('HistoryScreen', () => {
     const { parent } = setup()
     const user = newUser()
     renderScreen(parent)
-    await user.selectOptions(await screen.findByLabelText('やった人'), CHILD_B)
-    await user.selectOptions(screen.getByLabelText('日付'), '2026-12-10')
+    await user.click(await screen.findByRole('button', { name: '10日を見る' }))
+    await user.click(screen.getByRole('button', { name: '押し忘れを記録' }))
+    await user.selectOptions(screen.getByLabelText('やった人'), CHILD_B)
     await user.selectOptions(screen.getByLabelText('家事'), WASHING)
     await user.click(screen.getByRole('button', { name: '記録する' }))
 
-    const section = await screen.findByRole('region', { name: '12月10日(木)' })
+    const section = await screen.findByRole('region', { name: '選んだ日の記録' })
+    await waitFor(() => expect(section).toHaveTextContent('メンバー3'))
     expect(section).toHaveTextContent('メンバー3')
     expect(section).toHaveTextContent('承認済み')
   })
@@ -93,7 +115,8 @@ describe('HistoryScreen', () => {
     await childB.recordLog({ choreId: WASHING })
     const user = newUser()
     renderScreen(childA)
-    await user.selectOptions(await screen.findByLabelText('家事'), WASHING)
+    await user.click(await screen.findByRole('button', { name: '押し忘れを記録' }))
+    await user.selectOptions(screen.getByLabelText('家事'), WASHING)
     await user.click(screen.getByRole('button', { name: '記録する' }))
 
     expect(await screen.findByRole('status')).toHaveTextContent('メンバー3がもう記録しているよ')
@@ -108,8 +131,10 @@ describe('HistoryScreen', () => {
 
     expect(await screen.findAllByRole('button', { name: '取り消す' })).toHaveLength(1)
     await user.click(screen.getByRole('button', { name: '取り消す' }))
-    await waitFor(() => expect(screen.queryByText(/メンバー2/)).not.toBeInTheDocument())
-    expect(screen.getByText(/メンバー3/)).toBeInTheDocument()
+    // 当番欄にも名前が出るので、記録の欄に絞って見る
+    const records = screen.getByRole('region', { name: '選んだ日の記録' })
+    await waitFor(() => expect(within(records).queryByRole('img', { name: 'メンバー2' })).not.toBeInTheDocument())
+    expect(within(records).getByRole('img', { name: 'メンバー3' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '取り消す' })).not.toBeInTheDocument()
   })
 
@@ -136,4 +161,5 @@ describe('HistoryScreen', () => {
     expect(await screen.findByRole('button', { name: '取り消す' })).toBeDisabled()
     expect(screen.getByText('支払い済みの月なので変更できません')).toBeInTheDocument()
   })
+
 })

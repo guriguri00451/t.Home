@@ -1,11 +1,9 @@
 // メンバー・家事の編集ルール。spec 3章「triggerで保証すること」「RLS」と 4.4 を写した純粋関数。
 // DB 側は trigger（OLD/NEW 比較）で守るが、ローカルのデモでも同じ拒否が起きるようにここに置く。
 // 副作用・Date.now・乱数は使わない。ID は呼び出し側が渡す。
-import type { Chore, Member } from './types'
+import { isValidSchedule } from './schedule'
+import type { Chore, ChoreSchedule, Member } from './types'
 
-export const FAMILY_CHORE_DEFAULT_AMOUNT_YEN = 50
-/** 個人の家事の初期金額。子が追加する家事はこの額に固定される */
-export const PERSONAL_CHORE_AMOUNT_YEN = 20
 
 export type MemberRuleErrorCode =
   | 'household_mismatch'
@@ -13,9 +11,9 @@ export type MemberRuleErrorCode =
   | 'not_self'
   | 'forbidden_column'
   | 'last_parent'
-  | 'not_own_chore'
   | 'invalid_amount'
   | 'invalid_member'
+  | 'invalid_schedule'
 
 export class MemberRuleError extends Error {
   constructor(
@@ -29,7 +27,6 @@ export class MemberRuleError extends Error {
 
 /** 子が変えてよい列。RLS は行単位なので列の制限は trigger 相当のここで行う */
 const CHILD_MEMBER_COLUMNS = ['color', 'emoji'] as const
-const CHILD_CHORE_COLUMNS = ['name', 'icon', 'is_active', 'sort_order'] as const
 
 /** 親でも書き換えない列（行の同一性・所属世帯） */
 type ImmutableColumn = 'id' | 'household_id'
@@ -41,10 +38,7 @@ export interface NewChoreInput {
   id: string
   name: string
   icon: string
-  /** null＝家族の家事 */
-  owner_member_id: string | null
-  /** 親のみ指定できる。省略時は家族=50 / 個人=20。子の指定は無視して20円に固定する */
-  amount_yen?: number
+  schedule?: ChoreSchedule | null
   sort_order: number
 }
 
@@ -52,10 +46,6 @@ function assertSameHousehold(actor: Member, householdId: string): void {
   if (actor.household_id !== householdId) {
     throw new MemberRuleError('household_mismatch', '別の世帯のデータは編集できません')
   }
-}
-
-function isValidAmount(amountYen: number): boolean {
-  return Number.isInteger(amountYen) && amountYen >= 0
 }
 
 /**
@@ -127,45 +117,31 @@ export function applyMemberUpdate(
 
 /**
  * 家事の編集。更新後の Chore を返す。
- * - 子：自分の家事（owner_member_id が自分）の name / icon / is_active / sort_order のみ。金額は変更不可
- * - 親：全列（金額変更は親のみ）
+ * 親のみ。子は家事を編集できない（金額・頻度・有効/無効はすべて親が決める）
  */
 export function applyChoreUpdate(actor: Member, chore: Chore, patch: ChorePatch): Chore {
   assertSameHousehold(actor, chore.household_id)
 
-  if (actor.role === 'child') {
-    if (chore.owner_member_id !== actor.id) {
-      throw new MemberRuleError('not_own_chore', '自分の家事だけ編集できます')
-    }
-    assertOnlyColumns(chore, patch, CHILD_CHORE_COLUMNS)
+  if (actor.role !== 'parent') {
+    throw new MemberRuleError('not_parent', '家事を編集できるのは親だけです')
   }
 
   const next: Chore = { ...chore, ...stripUndefined(patch) }
-  if (!isValidAmount(next.amount_yen)) {
-    throw new MemberRuleError('invalid_amount', '金額は0以上の整数で指定してください')
+  if (next.schedule && !isValidSchedule(next.schedule)) {
+    throw new MemberRuleError('invalid_schedule', '頻度の設定が正しくありません')
   }
   return next
 }
 
-/**
- * 家事の新規作成。
- * - 子：自分の個人の家事だけ。金額は 20 円に固定（入力値は無視）
- * - 親：家族の家事も全員の個人の家事も。金額は省略時に家族=50 / 個人=20
- */
+/** 家事の新規作成。親のみ */
 export function buildNewChore(actor: Member, input: NewChoreInput): Chore {
-  const isPersonal = input.owner_member_id !== null
-
-  if (actor.role === 'child') {
-    if (input.owner_member_id !== actor.id) {
-      throw new MemberRuleError('not_own_chore', '子は自分の家事だけ追加できます')
-    }
+  if (actor.role !== 'parent') {
+    throw new MemberRuleError('not_parent', '家事を追加できるのは親だけです')
   }
 
-  const defaultAmountYen = isPersonal ? PERSONAL_CHORE_AMOUNT_YEN : FAMILY_CHORE_DEFAULT_AMOUNT_YEN
-  const amountYen =
-    actor.role === 'child' ? PERSONAL_CHORE_AMOUNT_YEN : (input.amount_yen ?? defaultAmountYen)
-  if (!isValidAmount(amountYen)) {
-    throw new MemberRuleError('invalid_amount', '金額は0以上の整数で指定してください')
+  const schedule = input.schedule ?? null
+  if (schedule && !isValidSchedule(schedule)) {
+    throw new MemberRuleError('invalid_schedule', '頻度の設定が正しくありません')
   }
 
   return {
@@ -173,16 +149,10 @@ export function buildNewChore(actor: Member, input: NewChoreInput): Chore {
     household_id: actor.household_id,
     name: input.name,
     icon: input.icon,
-    owner_member_id: input.owner_member_id,
-    amount_yen: amountYen,
     sort_order: input.sort_order,
     is_active: true,
+    schedule,
   }
-}
-
-/** 金額変更は親のみ。画面が「変更できるか」を判定するのにも使う */
-export function canChangeChoreAmount(actor: Member): boolean {
-  return actor.role === 'parent'
 }
 
 export interface NewMemberInput {
@@ -226,6 +196,6 @@ export function buildNewMember(actor: Member, input: NewMemberInput): Member {
   }
 }
 
-function stripUndefined<T extends object>(patch: T): Partial<T> {
+export function stripUndefined<T extends object>(patch: T): Partial<T> {
   return Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) as Partial<T>
 }

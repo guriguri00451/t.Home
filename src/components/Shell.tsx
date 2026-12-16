@@ -4,9 +4,8 @@ import { launchTab, tabsForRole } from '../auth/tabs'
 import type { TabId } from '../auth/tabs'
 import { AdminScreen } from '../features/admin'
 import { HistoryScreen } from '../features/history'
-import { MonthScreen } from '../features/month'
+import { HomeScreen } from '../features/home'
 import { SettingsScreen } from '../features/settings'
-import { TodayScreen } from '../features/today'
 import { useSnapshot } from '../hooks'
 import type { Snapshot } from '../repository'
 import { DemoBar } from './DemoBar'
@@ -14,8 +13,7 @@ import { TabBar } from './TabBar'
 
 const SCREENS: Record<TabId, () => React.JSX.Element> = {
   admin: AdminScreen,
-  today: TodayScreen,
-  month: MonthScreen,
+  home: HomeScreen,
   history: HistoryScreen,
   settings: SettingsScreen,
 }
@@ -46,7 +44,7 @@ function ShellBody({ snapshot, onSelectActor }: { snapshot: Snapshot; onSelectAc
   const pendingCount = countPendingLogs(snapshot)
   // 起動タブは最初の1回だけ決める。以降は承認待ちが増減しても勝手に画面を切り替えない
   const [selectedTab, setSelectedTab] = useState<TabId | null>(null)
-  const [initialTab] = useState(() => (actor ? launchTab(actor.role, pendingCount) : 'today'))
+  const [initialTab] = useState(() => (actor ? launchTab(actor.role, pendingCount) : 'home'))
 
   if (!actor) {
     return <p role="alert" className="p-4 text-sm text-red-700">操作するメンバーが見つかりません</p>
@@ -58,7 +56,11 @@ function ShellBody({ snapshot, onSelectActor }: { snapshot: Snapshot; onSelectAc
   return (
     <div className="app-shell" data-role={actor.role} style={{ '--member-color': actor.color } as React.CSSProperties}>
       <header className="app-header">
-        <h1 className="px-3 pt-2 text-base font-bold">{APP_NAME}</h1>
+        <h1 className="flex items-center gap-2 px-3 py-2 text-lg font-extrabold tracking-wide">
+          {/* 目印のコイン。中の「円」はアプリ名の「バンク」の記号 */}
+          <span aria-hidden className="coin-chip h-7 w-7 justify-center p-0 text-sm">円</span>
+          {APP_NAME}
+        </h1>
         <DemoBar members={snapshot.members} actorMemberId={actor.id} onSelect={onSelectActor} />
       </header>
       <main className="app-main">

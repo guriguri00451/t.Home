@@ -29,16 +29,16 @@ function setup() {
 
 const tabNames = () => within(screen.getByRole('navigation', { name: 'メインメニュー' })).getAllByRole('button').map((b) => b.textContent)
 
-// 今日画面の中身（プレースホルダー文言）に依存せず、今日タブが選択されていることで判定する
-const expectTodayTabActive = () =>
-  waitFor(() => expect(screen.getByRole('button', { name: '今日' })).toHaveAttribute('aria-current', 'page'))
+// ホーム画面の中身（プレースホルダー文言）に依存せず、ホームタブが選択されていることで判定する
+const expectHomeTabActive = () =>
+  waitFor(() => expect(screen.getByRole('button', { name: 'ホーム' })).toHaveAttribute('aria-current', 'page'))
 
 describe('shell', () => {
-  it('親は承認待ちが0件なら今日タブから始まる', async () => {
+  it('親は承認待ちが0件ならホームタブから始まる', async () => {
     const { renderApp } = setup()
     renderApp()
-    await expectTodayTabActive()
-    expect(screen.getByRole('button', { name: '今日' })).toHaveAttribute('aria-current', 'page')
+    await expectHomeTabActive()
+    expect(screen.getByRole('button', { name: 'ホーム' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('親は承認待ちが1件以上なら管理タブから始まり、バッジに件数が出る', async () => {
@@ -49,14 +49,14 @@ describe('shell', () => {
     expect(screen.getByLabelText('承認待ち 2件')).toHaveTextContent('2')
   })
 
-  it('親には管理タブを含む5タブ、子には管理を除く4タブが出る', async () => {
+  it('親には管理タブを含む4タブ、子には管理を除く3タブが出る', async () => {
     const { renderApp } = setup()
     renderApp()
-    await expectTodayTabActive()
-    expect(tabNames()).toEqual(['管理', '今日', '今月', '履歴', '設定'])
+    await expectHomeTabActive()
+    expect(tabNames()).toEqual(['管理', 'ホーム', '履歴', '設定'])
   })
 
-  it('子に切り替えると管理タブが消え、今日タブから始まる', async () => {
+  it('子に切り替えると管理タブが消え、ホームタブから始まる', async () => {
     const user = userEvent.setup()
     const { renderApp, seedPending } = setup()
     await seedPending(1)
@@ -65,8 +65,8 @@ describe('shell', () => {
 
     await user.selectOptions(screen.getByLabelText('操作するメンバー'), SEED_CHILD_IDS[0])
 
-    await expectTodayTabActive()
-    expect(tabNames()).toEqual(['今日', '今月', '履歴', '設定'])
+    await expectHomeTabActive()
+    expect(tabNames()).toEqual(['ホーム', '履歴', '設定'])
     expect(screen.queryByLabelText(/承認待ち/)).not.toBeInTheDocument()
   })
 
@@ -74,7 +74,7 @@ describe('shell', () => {
     const user = userEvent.setup()
     const { renderApp } = setup()
     renderApp()
-    await expectTodayTabActive()
+    await expectHomeTabActive()
     await user.click(screen.getByRole('button', { name: '履歴' }))
     await waitFor(() => expect(screen.getByRole('button', { name: '履歴' })).toHaveAttribute('aria-current', 'page'))
   })
@@ -88,7 +88,7 @@ describe('shell', () => {
   it('記録されて通知が来るとバッジが再取得で更新される', async () => {
     const { renderApp, factory } = setup()
     renderApp()
-    await expectTodayTabActive()
+    await expectHomeTabActive()
     expect(screen.queryByLabelText(/承認待ち/)).not.toBeInTheDocument()
 
     await factory(SEED_CHILD_IDS[1]).recordLog({ choreId: 'chore-family-1' })

@@ -5,10 +5,8 @@ export interface MemberMonthSummary {
   memberId: string
   /** 承認済みのみの合計。pending / rejected は含めない */
   approvedTotalYen: number
-  /** 家族の家事（owner_member_id が null の chore）の承認済み回数 */
-  familyChoreCount: number
-  /** 自分の家事（owner_member_id ありの chore）の承認済み回数 */
-  ownChoreCount: number
+  /** 承認済みの家事の回数 */
+  choreCount: number
   pendingYen: number
   pendingCount: number
   isPaid: boolean
@@ -41,7 +39,7 @@ interface SummaryInput {
 export function summarizeMonth(input: SummaryInput): MonthSummary {
   const month = monthOf(input.month)
   const monthLogs = input.logs.filter((log) => monthOf(log.log_date) === month)
-  const choresById = new Map(input.chores.map((chore) => [chore.id, chore]))
+  const choreIds = new Set(input.chores.map((chore) => chore.id))
   const paidMemberIds = new Set(
     input.payouts.filter((payout) => monthOf(payout.month) === month).map((payout) => payout.member_id),
   )
@@ -52,8 +50,7 @@ export function summarizeMonth(input: SummaryInput): MonthSummary {
 
   const summaries = targetMembers.map((member): MemberMonthSummary => {
     let approvedTotalYen = 0
-    let familyChoreCount = 0
-    let ownChoreCount = 0
+    let choreCount = 0
     let pendingYen = 0
     let pendingCount = 0
 
@@ -64,20 +61,15 @@ export function summarizeMonth(input: SummaryInput): MonthSummary {
         pendingCount += 1
       } else if (log.status === 'approved') {
         approvedTotalYen += log.amount_yen
-        // 依頼経由（chore_id なし）は金額には入るが、回数はどちらにも数えない
-        const chore = log.chore_id === null ? undefined : choresById.get(log.chore_id)
-        if (chore) {
-          if (chore.owner_member_id === null) familyChoreCount += 1
-          else ownChoreCount += 1
-        }
+        // 廃止した依頼経由の記録（chore_id なし）は金額には入るが、回数には数えない
+        if (choreIds.has(log.chore_id)) choreCount += 1
       }
     }
 
     return {
       memberId: member.id,
       approvedTotalYen,
-      familyChoreCount,
-      ownChoreCount,
+      choreCount,
       pendingYen,
       pendingCount,
       isPaid: paidMemberIds.has(member.id),
@@ -120,25 +112,4 @@ export function hasPendingInMonth(logs: Log[], month: DateString, memberId?: str
       monthOf(log.log_date) === target &&
       (memberId === undefined || log.member_id === memberId),
   )
-}
-
-function formatYen(amountYen: number): string {
-  // toLocaleString は実行環境のロケールに依存するため使わない
-  return `${String(amountYen).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}円`
-}
-
-/** spec 4.2 のサマリーテキスト。承認済みのみ集計し、支払い済みなら末尾に「（支払い済み）」。 */
-export function buildSummaryText(summary: MonthSummary, members: Member[]): string {
-  const namesById = new Map(members.map((member) => [member.id, member.name]))
-  const monthNumber = Number(summary.month.slice(5, 7))
-  const lines = [
-    `🏠 ${monthNumber}月の家事まとめ`,
-    ...summary.members.map(
-      (item) =>
-        `${namesById.get(item.memberId) ?? item.memberId}：${formatYen(item.approvedTotalYen)}` +
-        `（家族家事${item.familyChoreCount}回・自分の家事${item.ownChoreCount}回）`,
-    ),
-    `合計：${formatYen(summary.householdTotalYen)}${summary.isPaid ? '（支払い済み）' : ''}`,
-  ]
-  return lines.join('\n')
 }

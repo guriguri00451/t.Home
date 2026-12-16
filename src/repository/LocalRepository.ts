@@ -1,23 +1,23 @@
+import { applyAmountSettings, DEFAULT_OTHER_AMOUNT_YEN, DEFAULT_OWN_DUTY_AMOUNT_YEN } from '../domain/amounts'
+import type { AmountSettings } from '../domain/amounts'
+import { applyDutyChange, DutyRuleError } from '../domain/duties'
 import { applyChoreUpdate, applyMemberUpdate, buildNewChore, buildNewMember } from '../domain/memberRules'
 import type { ChorePatch, MemberPatch } from '../domain/memberRules'
 import {
-  findDuplicateLog,
   isMemberMonthPaid,
   prepareLogInsert,
   reviewChoreLog,
 } from '../domain/logRules'
+import type { ReviewDecision } from '../domain/logRules'
 import { assertNotYetPaid, planPendingResolution } from '../domain/payouts'
-import { buildNewRequest, cancelApprovedLog, cancelReport, report, review, withdraw } from '../domain/requests'
-import type { ReviewDecision } from '../domain/requests'
 import { summarizeMonth } from '../domain/summary'
-import type { Chore, DateString, Household, Log, Member, Payout, Request } from '../domain/types'
+import type { Chore, DateString, Household, Log, Member, Payout } from '../domain/types'
 import { monthOf, toJstDateString } from '../lib/jst'
 import { buildSeedState } from './seed'
 import type { LocalState } from './seed'
 import { DuplicateLogError, RepositoryError } from './types'
 import type {
   AddMemberInput,
-  CreateRequestInput,
   PendingResolution,
   RecordLogInput,
   Repository,
@@ -118,13 +118,14 @@ export class LocalRepository implements Repository {
         actor,
         target,
         household: state.household,
-        source: { kind: 'chore', chore },
+        chore,
         logDate: input.logDate ?? context.today,
         note: input.note,
         today: context.today,
         now: context.now,
         existingLogs: state.logs,
         payouts: state.payouts,
+        duties: state.duties,
       })
       if (!result.ok) {
         if (result.reason === 'duplicate') throw new DuplicateLogError(result.existing)
@@ -142,36 +143,17 @@ export class LocalRepository implements Repository {
       const { state, actor } = context
       const log = findOrThrow(state.logs, logId, '記録')
       assertNotPaidLocked(state, log)
-      const request = log.request_id ? findOrThrow(state.requests, log.request_id, '依頼') : null
-
       if (actor.role === 'child') {
         // 子が取り消せるのは自分の確認待ちだけ。承認済みは親が履歴から取り消す
         if (log.member_id !== actor.id || log.status !== 'pending') {
           throw new RepositoryError('forbidden', '取り消せるのは自分の確認待ちの記録だけです')
         }
-        if (request) {
-          const result = cancelReport(request, log, actor)
-          replaceById(state.requests, result.request)
-          removeById(state.logs, result.deletedLogId)
-        } else {
-          removeById(state.logs, log.id)
-        }
+        removeById(state.logs, log.id)
         return
       }
 
       if (log.status === 'rejected') {
         throw new RepositoryError('invalid_status', 'すでに却下・取り消し済みの記録です')
-      }
-      if (request && log.status === 'approved') {
-        const result = cancelApprovedLog(request, log, actor, reason, context.now)
-        replaceById(state.requests, result.request)
-        replaceById(state.logs, result.log)
-        return
-      }
-      if (request) {
-        // 確認待ちの依頼経由の取り消しは却下と同じ（request は open に戻る）
-        reviewLog(context, log, { type: 'reject', reason })
-        return
       }
       // 家事の記録は承認済み・確認待ちどちらも rejected にして残す（削除しない）
       replaceById(state.logs, {
@@ -202,72 +184,6 @@ export class LocalRepository implements Repository {
         // 途中で拒否されたら例外で抜け、transact は保存しない（全件成功か全件失敗）
         reviewLog(context, findOrThrow(context.state.logs, logId, '記録'), { type: 'approve' })
       }
-    })
-  }
-
-  // ---- requests ----
-
-  async createRequest(input: CreateRequestInput): Promise<Request> {
-    return this.transact((context) => buildRequest(context, input))
-  }
-
-  async duplicateRequest(
-    requestId: string,
-    overrides: Partial<CreateRequestInput> = {},
-  ): Promise<Request> {
-    return this.transact((context) => {
-      const source = findOrThrow(context.state.requests, requestId, '依頼')
-      return buildRequest(context, {
-        title: source.title,
-        note: source.note,
-        rewardYen: source.reward_yen,
-        assigneeId: source.assignee_id,
-        // 期限は過去の日付のまま複製しても意味がないので引き継がない
-        dueDate: null,
-        ...overrides,
-      })
-    })
-  }
-
-  async reportRequest(requestId: string): Promise<Log> {
-    return this.transact((context) => {
-      const { state, actor } = context
-      const request = findOrThrow(state.requests, requestId, '依頼')
-      if (isMemberMonthPaid(state.payouts, actor.id, context.today)) {
-        throw new RepositoryError('paid_locked', REJECTION_MESSAGES.paid_locked)
-      }
-      const duplicate = findDuplicateLog(state.logs, { kind: 'request', request }, state.household.id, context.today)
-      if (duplicate) throw new DuplicateLogError(duplicate)
-
-      const result = report(request, actor, {
-        logId: context.generateId(),
-        today: context.today,
-        now: context.now,
-      })
-      replaceById(state.requests, result.request)
-      state.logs.push(result.log)
-      return result.log
-    })
-  }
-
-  async cancelReport(requestId: string): Promise<void> {
-    return this.transact((context) => {
-      const { state, actor } = context
-      const request = findOrThrow(state.requests, requestId, '依頼')
-      const log = state.logs.find((item) => item.request_id === request.id && item.status === 'pending')
-      if (!log) throw new RepositoryError('not_found', '取り消せる報告が見つかりません')
-      assertNotPaidLocked(state, log)
-
-      const result = cancelReport(request, log, actor)
-      replaceById(state.requests, result.request)
-      removeById(state.logs, result.deletedLogId)
-    })
-  }
-
-  async withdrawRequest(requestId: string): Promise<void> {
-    return this.transact((context) => {
-      const request = findOrThrow(context.state.requests, requestId, '依頼')
-      replaceById(context.state.requests, withdraw(request, context.actor))
     })
   }
 
@@ -377,10 +293,31 @@ export class LocalRepository implements Repository {
     })
   }
 
+  async setAmountSettings(patch: Partial<AmountSettings>): Promise<Household> {
+    return this.transact(({ state, actor }) => {
+      state.household = applyAmountSettings(actor, state.household, patch)
+      return state.household
+    })
+  }
+
+  async setDuty(choreId: string, weekday: number, memberId: string | null): Promise<void> {
+    this.transact((context) => {
+      const { state, actor } = context
+      try {
+        state.duties = applyDutyChange(actor, state.duties, state.chores, state.members, { choreId, weekday, memberId }, context.generateId)
+      } catch (cause) {
+        if (cause instanceof DutyRuleError) {
+          throw new RepositoryError(cause.code === 'forbidden' ? 'forbidden' : 'invalid_input', cause.message)
+        }
+        throw cause
+      }
+    })
+  }
+
   // ---- storage ----
 
   /**
-   * 1操作＝読み込み→変更→1回の setItem。logs と requests など複数配列の更新も
+   * 1操作＝読み込み→変更→1回の setItem。複数配列の更新も
    * 1つの JSON として書くので、片方だけ保存された状態は残らない。
    * fn が例外を投げたら保存も通知もしない。
    */
@@ -411,12 +348,46 @@ export class LocalRepository implements Repository {
       return seed
     }
     try {
-      return JSON.parse(raw) as LocalState
+      const state = JSON.parse(raw) as Omit<LocalState, 'duties' | 'household'> & {
+        duties?: LocalState['duties']
+        household: Omit<Household, keyof AmountSettings> & Partial<AmountSettings>
+      }
+      // 当番表の追加前に保存されたデータには duties が無い。空として読む（既存の記録は消さない）
+      // 廃止した requests は読み捨てる。その記録（chore_id 無しの log）は履歴・集計にそのまま残す
+      delete (state as { requests?: unknown }).requests
+      return {
+        ...state,
+        // 金額設定の追加前に保存されたデータには無い。標準額で読む
+        household: {
+          own_duty_amount_yen: DEFAULT_OWN_DUTY_AMOUNT_YEN,
+          other_amount_yen: DEFAULT_OTHER_AMOUNT_YEN,
+          ...state.household,
+        },
+        chores: dropLegacyPersonalChores(state),
+        duties: state.duties ?? [],
+      }
     } catch (cause) {
       // 黙って初期化するとデモの記録が消えるので、壊れていることを明示して止める
       throw new RepositoryError('corrupt_storage', `localStorage の保存データを読み込めません: ${String(cause)}`)
     }
   }
+}
+
+/**
+ * 廃止した「自分の家事」（owner_member_id ありの chore）を読み捨てる。
+ * 記録（log）が残っているものは履歴・集計の表示に名前と金額が要るので、無効にして残す。
+ */
+function dropLegacyPersonalChores(state: { chores: Chore[]; logs: Log[] }): Chore[] {
+  const loggedChoreIds = new Set(state.logs.map((log) => log.chore_id))
+  return state.chores.flatMap((stored) => {
+    // 家事ごとの金額（amount_yen）も廃止した。記録済みの log には金額が残っている
+    const { owner_member_id: ownerMemberId, amount_yen: _amountYen, ...chore } = stored as Chore & {
+      owner_member_id?: string | null
+      amount_yen?: number
+    }
+    if (ownerMemberId == null) return [chore]
+    return loggedChoreIds.has(chore.id) ? [{ ...chore, is_active: false }] : []
+  })
 }
 
 const REJECTION_MESSAGES = {
@@ -429,38 +400,19 @@ function assertParent(actor: Member): void {
   if (actor.role !== 'parent') throw new RepositoryError('forbidden', '親だけが操作できます')
 }
 
-/** 支払い済みロックは requests の遷移関数が判定しないので、Repository で logRules 経由で止める */
+/** 支払い済みロックは Repository で logRules 経由で止める */
 function assertNotPaidLocked(state: LocalState, log: Log): void {
   if (isMemberMonthPaid(state.payouts, log.member_id, log.log_date)) {
     throw new RepositoryError('paid_locked', REJECTION_MESSAGES.paid_locked)
   }
 }
 
-/** 承認・却下。依頼経由なら request も同時に更新する（requests.review）。 */
+/** 承認・却下 */
 function reviewLog(context: Context, log: Log, decision: ReviewDecision): void {
   const { state, actor } = context
   assertParent(actor)
   assertNotPaidLocked(state, log)
-
-  if (log.request_id) {
-    const request = findOrThrow(state.requests, log.request_id, '依頼')
-    const result = review(request, log, actor, decision, context.now)
-    replaceById(state.requests, result.request)
-    replaceById(state.logs, result.log)
-    return
-  }
   replaceById(state.logs, reviewChoreLog(log, actor, decision, context.now))
-}
-
-function buildRequest(context: Context, input: CreateRequestInput): Request {
-  const request = buildNewRequest(
-    context.actor,
-    { ...input, id: context.generateId() },
-    context.state.members,
-    context.now,
-  )
-  context.state.requests.push(request)
-  return request
 }
 
 function findOrThrow<T extends { id: string }>(items: readonly T[], id: string, label: string): T {

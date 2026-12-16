@@ -4,31 +4,29 @@ import { useState } from 'react'
 import type { Snapshot } from '../../repository'
 import { DuplicateLogError, RepositoryError } from '../../repository'
 import { useRepository } from '../../hooks'
+import { amountForLog } from '../../domain/amounts'
 import type { DateString } from '../../domain/types'
-import { backfillDates, formatDateLabel } from './dates'
 
 interface Props {
   snapshot: Snapshot
-  today: DateString
+  /** カレンダーで選んだ日。今日〜7日前かどうかは呼び出し側で絞る */
+  logDate: DateString
 }
 
 const fieldClass = 'w-full rounded border px-2 bg-white'
 
-export function BackfillForm({ snapshot, today }: Props) {
+export function BackfillForm({ snapshot, logDate }: Props) {
   const repository = useRepository()
   const actor = snapshot.members.find((member) => member.id === snapshot.actorMemberId)
   const isParent = actor?.role === 'parent'
-  const [logDate, setLogDate] = useState(today)
   const [targetMemberId, setTargetMemberId] = useState(snapshot.actorMemberId)
   const [choreId, setChoreId] = useState('')
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  // 子は自分固定。個人の家事は持ち主の分だけ出す（サーバー側でも弾かれるが、選べない方が親切）
+  // 子は自分固定
   const targetId = isParent ? targetMemberId : snapshot.actorMemberId
-  const chores = snapshot.chores.filter(
-    (chore) => chore.is_active && (chore.owner_member_id === null || chore.owner_member_id === targetId),
-  )
+  const chores = snapshot.chores.filter((chore) => chore.is_active)
   const selectedChoreId = chores.some((chore) => chore.id === choreId) ? choreId : ''
   const activeMembers = snapshot.members.filter((member) => member.is_active)
 
@@ -53,21 +51,8 @@ export function BackfillForm({ snapshot, today }: Props) {
   }
 
   return (
-    <details className="rounded-lg border p-3">
-      <summary className="cursor-pointer font-bold" style={{ minHeight: 'var(--tap-height)' }}>
-        押し忘れを後から記録する
-      </summary>
-      <form className="mt-2 flex flex-col gap-2" onSubmit={(event) => void submit(event)}>
-        <label className="text-sm">
-          日付
-          <select className={fieldClass} style={{ minHeight: 'var(--tap-height)' }} value={logDate} onChange={(event) => setLogDate(event.target.value)}>
-            {backfillDates(today).map((date) => (
-              <option key={date} value={date}>
-                {formatDateLabel(date)}
-              </option>
-            ))}
-          </select>
-        </label>
+    <section aria-label="押し忘れ申請" className="panel p-3">
+      <form className="flex flex-col gap-2" onSubmit={(event) => void submit(event)}>
         {isParent && (
           <label className="text-sm">
             やった人
@@ -86,7 +71,7 @@ export function BackfillForm({ snapshot, today }: Props) {
             <option value="">選んでね</option>
             {chores.map((chore) => (
               <option key={chore.id} value={chore.id}>
-                {chore.icon} {chore.name}（{chore.amount_yen.toLocaleString('en-US')}円）
+                {chore.icon} {chore.name}（{amountForLog({ household: snapshot.household, duties: snapshot.duties, choreId: chore.id, memberId: targetId, logDate }).toLocaleString('en-US')}円）
               </option>
             ))}
           </select>
@@ -95,8 +80,8 @@ export function BackfillForm({ snapshot, today }: Props) {
           type="submit"
           icon={Plus}
           label="記録する"
-          className="rounded-lg font-bold text-white disabled:opacity-40"
-          style={{ minHeight: 'var(--tap-height)', background: 'var(--accent)' }}
+          className="btn-primary disabled:opacity-40"
+          style={{ minHeight: 'var(--tap-height)' }}
           disabled={!selectedChoreId || isSubmitting}
         />
         {message && (
@@ -105,7 +90,7 @@ export function BackfillForm({ snapshot, today }: Props) {
           </p>
         )}
       </form>
-    </details>
+    </section>
   )
 }
 

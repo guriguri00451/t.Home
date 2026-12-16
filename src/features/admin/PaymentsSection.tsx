@@ -92,12 +92,12 @@ export function PaymentsSection({ snapshot }: { snapshot: Snapshot }) {
       )}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
 
-      <ul className="grid gap-2 lg:grid-cols-2">
+      <ul className="grid gap-2">
         {summary.members.map((item) => {
           const member = memberOf(item.memberId)
           const payout = payoutOf(item.memberId)
           return (
-            <li key={item.memberId} aria-label={member?.name} className="rounded border border-neutral-200 p-3">
+            <li key={item.memberId} aria-label={member?.name} className="panel p-3">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="font-bold">{member?.emoji} {member?.name}</span>
                 <span className="text-lg font-bold">{formatYen(payout ? payout.amount_yen : item.approvedTotalYen)}</span>
@@ -114,7 +114,7 @@ export function PaymentsSection({ snapshot }: { snapshot: Snapshot }) {
                     icon={Undo2}
                     label="支払いを取り消す"
                     onClick={() => setDialog({ type: 'cancel', memberId: item.memberId })}
-                    className="rounded border border-neutral-300 px-3"
+                    className="btn-glass px-3"
                     style={BUTTON_HEIGHT}
                   />
                 </div>
@@ -124,7 +124,7 @@ export function PaymentsSection({ snapshot }: { snapshot: Snapshot }) {
                   label="支払い済みにする"
                   disabled={isBusy}
                   onClick={() => (item.pendingCount > 0 ? setDialog({ type: 'pending', memberId: item.memberId }) : void markPaid(item.memberId))}
-                  className="mt-2 w-full rounded bg-[var(--accent)] font-bold text-white disabled:opacity-50"
+                  className="mt-2 w-full btn-primary font-bold text-white disabled:opacity-50"
                   style={BUTTON_HEIGHT}
                 />
               )}
@@ -147,19 +147,19 @@ export function PaymentsSection({ snapshot }: { snapshot: Snapshot }) {
 
       {dialog?.type === 'pending' && dialogSummary && (
         <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/40 p-4">
-          <div role="dialog" aria-modal="true" aria-label="確認待ちが残っています" className="w-full max-w-sm rounded-lg bg-white p-4 shadow-lg">
+          <div role="dialog" aria-modal="true" aria-label="確認待ちが残っています" className="panel panel-dialog w-full max-w-sm p-4">
             <h2 className="text-base font-bold">確認待ちが残っています</h2>
             <p className="mt-2 text-sm">
               {dialogMember?.name}さんの{formatMonth(selectedMonth)}に確認待ちが{dialogSummary.pendingCount}件（{formatYen(dialogSummary.pendingYen)}）あります。
             </p>
             <div className="mt-4 grid gap-2">
-              <button type="button" disabled={isBusy} onClick={() => void markPaid(dialog.memberId, 'approve_pending')} className="rounded bg-[var(--accent)] px-3 font-bold text-white disabled:opacity-50" style={BUTTON_HEIGHT}>
+              <button type="button" disabled={isBusy} onClick={() => void markPaid(dialog.memberId, 'approve_pending')} className="btn-primary px-3 font-bold text-white disabled:opacity-50" style={BUTTON_HEIGHT}>
                 まとめて承認して支払い
               </button>
-              <button type="button" disabled={isBusy} onClick={() => void markPaid(dialog.memberId, 'reject_pending')} className="rounded bg-red-700 px-3 font-bold text-white disabled:opacity-50" style={BUTTON_HEIGHT}>
+              <button type="button" disabled={isBusy} onClick={() => void markPaid(dialog.memberId, 'reject_pending')} className="btn-danger px-3 font-bold text-white disabled:opacity-50" style={BUTTON_HEIGHT}>
                 却下して支払い
               </button>
-              <button type="button" onClick={() => setDialog(null)} className="rounded border border-neutral-300 px-3" style={BUTTON_HEIGHT}>
+              <button type="button" onClick={() => setDialog(null)} className="btn-glass px-3" style={BUTTON_HEIGHT}>
                 キャンセル
               </button>
             </div>
