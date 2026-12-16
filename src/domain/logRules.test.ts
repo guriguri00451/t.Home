@@ -1,0 +1,204 @@
+import { describe, expect, it } from 'vitest'
+import { LogRuleError, findDuplicateLog, isMemberMonthPaid, prepareLogInsert, reviewChoreLog, type PrepareLogInput } from './logRules'
+import type { Chore, Household, Log, Member, Payout } from './types'
+
+const TODAY = '2026-12-13'
+const NOW = '2026-12-13T03:00:00.000Z'
+
+const household: Household = { id: 'h1', name: '家', require_approval: true, own_duty_amount_yen: 20, other_amount_yen: 50, created_at: NOW }
+const member = (id: string, role: Member['role']): Member => ({
+  id, household_id: 'h1', user_id: null, role, name: id, color: '#000', emoji: '🙂', sort_order: 0, is_active: true,
+})
+const parent = member('p1', 'parent')
+const child1 = member('c1', 'child')
+const child2 = member('c2', 'child')
+
+const familyChore: Chore = {
+  id: 'ch-laundry', household_id: 'h1', name: '洗濯', icon: '🧺', sort_order: 0, is_active: true,
+}
+
+const existingLog = (overrides: Partial<Log> = {}): Log => ({
+  id: 'l1', household_id: 'h1', member_id: 'c2', chore_id: 'ch-laundry', log_date: TODAY,
+  amount_yen: 50, status: 'approved', reviewed_by: 'p1', reviewed_at: NOW, reject_reason: null, note: null, created_at: NOW,
+  ...overrides,
+})
+
+const input = (overrides: Partial<PrepareLogInput> = {}): PrepareLogInput => ({
+  actor: child1, target: child1, household,
+  chore: familyChore,
+  logDate: TODAY, today: TODAY, now: NOW, existingLogs: [], payouts: [], duties: [],
+  ...overrides,
+})
+
+describe('重複判定', () => {
+  it('同日同家事の approved があると別メンバーでも duplicate で既存 log を返す', () => {
+    const existing = existingLog({ status: 'approved' })
+    expect(prepareLogInsert(input({ existingLogs: [existing] }))).toEqual({ ok: false, reason: 'duplicate', existing })
+  })
+
+  it('pending 中は他メンバーも記録できない', () => {
+    const existing = existingLog({ status: 'pending', reviewed_by: null, reviewed_at: null })
+    expect(prepareLogInsert(input({ existingLogs: [existing] }))).toMatchObject({ ok: false, reason: 'duplicate' })
+  })
+
+  it('rejected の後は同じ家事・同じ日を再記録できる', () => {
+    expect(prepareLogInsert(input({ existingLogs: [existingLog({ status: 'rejected' })] })).ok).toBe(true)
+  })
+
+  it('同じ家事でも別の日なら記録できる', () => {
+    expect(prepareLogInsert(input({ existingLogs: [existingLog({ log_date: '2026-12-12' })] })).ok).toBe(true)
+  })
+
+  it('別の家事なら同じ日でも記録できる', () => {
+    expect(prepareLogInsert(input({ existingLogs: [existingLog({ chore_id: 'ch-dish' })] })).ok).toBe(true)
+  })
+
+  it('「1回だけ」の家事は日付が違っても重複になる', () => {
+    const onceChore: Chore = { ...familyChore, schedule: { kind: 'once', date: '2026-12-10' } }
+    const existing = existingLog({ log_date: '2026-12-10', status: 'pending' })
+    const result = prepareLogInsert(input({ chore: onceChore, existingLogs: [existing] }))
+    expect(result).toMatchObject({ ok: false, reason: 'duplicate' })
+  })
+
+  it('却下された「1回だけ」の記録は枠を占有しない', () => {
+    const onceChore: Chore = { ...familyChore, schedule: { kind: 'once', date: '2026-12-10' } }
+    const rejected = existingLog({ log_date: '2026-12-10', status: 'rejected' })
+    expect(prepareLogInsert(input({ chore: onceChore, existingLogs: [rejected] })).ok).toBe(true)
+  })
+
+  it('findDuplicateLog は別世帯の log を無視する', () => {
+    const otherHousehold = existingLog({ household_id: 'h2' })
+    expect(findDuplicateLog([otherHousehold], familyChore, 'h1', TODAY)).toBeUndefined()
+  })
+})
+
+describe('権限（ロジック層）', () => {
+  it('親は子を「やった人」にして代理記録できる', () => {
+    const result = prepareLogInsert(input({ actor: parent, target: child1 }))
+    expect(result).toMatchObject({ ok: true, draft: { member_id: 'c1', status: 'approved', reviewed_by: 'p1' } })
+  })
+
+  it('子は他のメンバーの分を記録できない', () => {
+    expect(prepareLogInsert(input({ actor: child1, target: child2 }))).toEqual({ ok: false, reason: 'forbidden' })
+  })
+
+  it('子の記録は approved にならず pending になる', () => {
+    expect(prepareLogInsert(input())).toMatchObject({ ok: true, draft: { status: 'pending', reviewed_by: null } })
+  })
+
+  it('親の記録は approved で reviewed_by は本人になる', () => {
+    const result = prepareLogInsert(input({ actor: parent, target: parent }))
+    expect(result).toMatchObject({ ok: true, draft: { status: 'approved', reviewed_by: 'p1', reviewed_at: NOW } })
+  })
+
+  it('承認制OFFの世帯では子の記録も approved になる', () => {
+    const result = prepareLogInsert(input({ household: { ...household, require_approval: false } }))
+    expect(result).toMatchObject({ ok: true, draft: { status: 'approved', reviewed_by: null } })
+  })
+})
+
+describe('金額の上書き', () => {
+  it('家事経由は chores.amount_yen になる', () => {
+    expect(prepareLogInsert(input())).toMatchObject({ ok: true, draft: { amount_yen: 50, chore_id: 'ch-laundry' } })
+  })
+
+  it('自分の当番の家事は自分の当番の額になる', () => {
+    const duties = [{ id: 'd1', household_id: 'h1', chore_id: 'ch-laundry', weekday: 0 as const, member_id: 'c1' }]
+    expect(prepareLogInsert(input({ duties }))).toMatchObject({ ok: true, draft: { amount_yen: 20 } })
+  })
+
+  it('親の代理記録は、操作者でなく「やった人」の当番かどうかで金額が決まる', () => {
+    const duties = [{ id: 'd1', household_id: 'h1', chore_id: 'ch-laundry', weekday: 0 as const, member_id: 'c1' }]
+    expect(prepareLogInsert(input({ actor: parent, target: child1, duties }))).toMatchObject({ ok: true, draft: { amount_yen: 20 } })
+    expect(prepareLogInsert(input({ actor: parent, target: parent, duties }))).toMatchObject({ ok: true, draft: { amount_yen: 50 } })
+  })
+
+  it('親の記録でも家事の金額になる（任意額は指定できない）', () => {
+    expect(prepareLogInsert(input({ actor: parent, target: parent }))).toMatchObject({ ok: true, draft: { amount_yen: 50 } })
+  })
+})
+
+describe('記録日の範囲', () => {
+  it.each([
+    ['今日', '2026-12-13'],
+    ['7日前', '2026-12-06'],
+  ])('%s は記録できる', (_label, logDate) => {
+    expect(prepareLogInsert(input({ logDate })).ok).toBe(true)
+  })
+
+  it.each([
+    ['8日前', '2026-12-05'],
+    ['未来日', '2026-12-14'],
+  ])('%s は out_of_range で拒否される', (_label, logDate) => {
+    expect(prepareLogInsert(input({ logDate }))).toEqual({ ok: false, reason: 'out_of_range' })
+  })
+
+  it('年をまたぐ7日前は記録でき、8日前は拒否される', () => {
+    expect(prepareLogInsert(input({ today: '2027-01-01', logDate: '2026-12-25' })).ok).toBe(true)
+    expect(prepareLogInsert(input({ today: '2027-01-01', logDate: '2026-12-24' }))).toMatchObject({ reason: 'out_of_range' })
+  })
+})
+
+describe('支払い済みロック', () => {
+  const payout = (memberId: string, month: string): Payout => ({
+    id: 'pay1', household_id: 'h1', member_id: memberId, month, amount_yen: 100, paid_at: NOW, paid_by: 'p1',
+  })
+
+  it('支払い済みのメンバー・月への記録は拒否される', () => {
+    expect(prepareLogInsert(input({ payouts: [payout('c1', '2026-12-01')] }))).toEqual({ ok: false, reason: 'paid_locked' })
+  })
+
+  it('同じ月でも未払いの別メンバーは記録できる', () => {
+    expect(prepareLogInsert(input({ payouts: [payout('c2', '2026-12-01')] })).ok).toBe(true)
+  })
+
+  it('別の月の支払いは影響しない', () => {
+    expect(prepareLogInsert(input({ payouts: [payout('c1', '2026-11-01')] })).ok).toBe(true)
+  })
+
+  it('支払い取り消し後（payout が無い）は記録できる', () => {
+    expect(prepareLogInsert(input({ payouts: [] })).ok).toBe(true)
+  })
+
+  it('後付けの記録日が支払い済みの前月なら、今日の月が未払いでも拒否される', () => {
+    const result = prepareLogInsert(input({ today: '2026-12-03', logDate: '2026-11-30', payouts: [payout('c1', '2026-11-01')] }))
+    expect(result).toEqual({ ok: false, reason: 'paid_locked' })
+  })
+
+  it('isMemberMonthPaid は渡した member の月で判定する', () => {
+    expect(isMemberMonthPaid([payout('c1', '2026-12-01')], 'c1', TODAY)).toBe(true)
+  })
+})
+
+describe('reviewChoreLog', () => {
+  const pending = existingLog({ status: 'pending', reviewed_by: null, reviewed_at: null })
+
+  it('親が承認すると approved になり reviewed_by / reviewed_at が入る', () => {
+    expect(reviewChoreLog(pending, parent, { type: 'approve' }, NOW)).toMatchObject({
+      status: 'approved', reviewed_by: 'p1', reviewed_at: NOW,
+    })
+  })
+
+  it('親が却下すると rejected になり理由が入る', () => {
+    expect(reviewChoreLog(pending, parent, { type: 'reject', reason: 'やってない' }, NOW)).toMatchObject({
+      status: 'rejected', reject_reason: 'やってない',
+    })
+  })
+
+  it('子は承認も却下もできない（forbidden）', () => {
+    expect(() => reviewChoreLog(pending, child1, { type: 'approve' }, NOW)).toThrow(LogRuleError)
+    expect(() => reviewChoreLog(pending, child1, { type: 'approve' }, NOW)).toThrowError(expect.objectContaining({ code: 'forbidden' }))
+  })
+
+  it('確認待ち以外は invalid_status', () => {
+    const approved = existingLog({ status: 'approved' })
+    expect(() => reviewChoreLog(approved, parent, { type: 'approve' }, NOW)).toThrowError(
+      expect.objectContaining({ code: 'invalid_status' }),
+    )
+  })
+
+  it('元の log を書き換えない', () => {
+    reviewChoreLog(pending, parent, { type: 'approve' }, NOW)
+    expect(pending.status).toBe('pending')
+  })
+})
