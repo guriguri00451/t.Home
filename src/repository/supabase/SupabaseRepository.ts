@@ -28,8 +28,11 @@ export const SUBSCRIBED_TABLES = ['households', 'members', 'chores', 'duties', '
 const CHANNEL_NAME_PREFIX = 'kaji-changes'
 
 // 同名チャンネルは Supabase が再利用し、subscribe() 後の .on() で例外になる。
-// useSnapshot が複数あると購読が重なるので、subscribe ごとに一意な名前にする
+// 全購読者が外れて張り直すたびに一意な名前にする
 let channelSequence = 0
+
+/** 自分の書き込みの後に Realtime が戻ってくる分や、複数テーブルの連続変更を1回の再取得にまとめる待ち時間 */
+const REALTIME_DEBOUNCE_MS = 150
 
 /** PostgREST が .single() で 0 行だったときのコード。RLS で見えない／存在しない更新対象がここに来る */
 const NO_ROWS_CODE = 'PGRST116'
@@ -50,37 +53,96 @@ const REJECTION_MESSAGES = {
 } as const
 
 export class SupabaseRepository implements Repository {
+  private readonly listeners = new Set<() => void>()
+  private channel: ReturnType<SupabaseClient['channel']> | null = null
+  private realtimeTimer: ReturnType<typeof setTimeout> | null = null
+  private removeVisibilityListener: (() => void) | null = null
+  /**
+   * 書き込み・変更通知のたびに進める世代。実行中の取得を共有してよいのは同じ世代のときだけで、
+   * 通知より前に始まった取得の結果が、通知後の呼び出しに返らないようにする
+   */
+  private generation = 0
+  private inflight: { generation: number; promise: Promise<Snapshot> } | null = null
+
   constructor(private readonly client: SupabaseClient) {}
 
-  async getSnapshot(): Promise<Snapshot> {
-    const { data: auth, error: authError } = await this.client.auth.getUser()
-    if (authError || !auth.user) {
-      throw new Error(`ログイン情報を取得できません: ${authError?.message ?? 'ユーザーなし'}`)
+  getSnapshot(): Promise<Snapshot> {
+    if (this.inflight && this.inflight.generation === this.generation) return this.inflight.promise
+    const entry = { generation: this.generation, promise: this.fetchSnapshot() }
+    this.inflight = entry
+    const clear = () => {
+      if (this.inflight === entry) this.inflight = null
+    }
+    entry.promise.then(clear, clear)
+    return entry.promise
+  }
+
+  private async fetchSnapshot(): Promise<Snapshot> {
+    // getUser はサーバー問い合わせになり重い。権限の最終判断は RLS なので、ローカルのセッションで十分
+    const { data, error } = await this.client.auth.getSession()
+    const userId = data?.session?.user.id
+    if (error || !userId) {
+      throw new Error(`ログイン情報を取得できません: ${error?.message ?? 'セッションなし'}`)
     }
     const [households, members, chores, duties, logs, payouts] = await Promise.all(
       SUBSCRIBED_TABLES.map((table) => this.selectAll(table)),
     )
     const rows: SnapshotRows = { households, members, chores, duties, logs, payouts }
-    return toSnapshot(rows, auth.user.id)
+    return toSnapshot(rows, userId)
   }
 
   subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    this.openChannelIfNeeded()
+    return () => {
+      // 同じ listener を2回登録・解除しても Set なので壊れないが、購読者数は Set の大きさで数える
+      if (!this.listeners.delete(listener)) return
+      if (this.listeners.size === 0) this.closeChannel()
+    }
+  }
+
+  /** 書き込み成功直後の合図。デバウンスせず即座に出し、以降の getSnapshot は取り直させる */
+  private invalidate(): void {
+    this.generation++
+    for (const listener of [...this.listeners]) {
+      if (this.listeners.has(listener)) listener()
+    }
+  }
+
+  private openChannelIfNeeded(): void {
+    if (this.channel) return
     let channel = this.client.channel(`${CHANNEL_NAME_PREFIX}-${++channelSequence}`)
     for (const table of SUBSCRIBED_TABLES) {
-      channel = channel.on('postgres_changes', { event: '*', schema: 'public', table }, () => listener())
+      channel = channel.on('postgres_changes', { event: '*', schema: 'public', table }, () => this.onRealtimeEvent())
     }
     channel.subscribe()
+    this.channel = channel
 
     // バックグラウンド中は Realtime が切れて取りこぼすので、表示に戻ったら取り直させる
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') listener()
+      if (document.visibilityState === 'visible') this.invalidate()
     }
     document.addEventListener('visibilitychange', onVisibilityChange)
+    this.removeVisibilityListener = () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
 
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      void this.client.removeChannel(channel)
-    }
+  private closeChannel(): void {
+    if (this.realtimeTimer) clearTimeout(this.realtimeTimer)
+    this.realtimeTimer = null
+    this.removeVisibilityListener?.()
+    this.removeVisibilityListener = null
+    if (this.channel) void this.client.removeChannel(this.channel)
+    this.channel = null
+  }
+
+  private onRealtimeEvent(): void {
+    // 他端末の変更を見逃さないよう、取得中のものを共有させない印は即座に付ける。合図だけをデバウンスする
+    this.generation++
+    if (this.realtimeTimer) clearTimeout(this.realtimeTimer)
+    this.realtimeTimer = setTimeout(() => {
+      this.realtimeTimer = null
+      this.invalidate()
+    }, REALTIME_DEBOUNCE_MS)
   }
 
   private async selectAll(table: (typeof SUBSCRIBED_TABLES)[number]): Promise<Record<string, unknown>[]> {
@@ -105,11 +167,76 @@ export class SupabaseRepository implements Repository {
   }
 
   // --- 書き込み ---
+  // 公開メソッドは write() で包み、成功した直後にだけ購読者へ合図する（失敗時は何も変わっていないので出さない）。
+  // 本体は do〜 に置く。
+
+  recordLog(input: RecordLogInput): Promise<Log> {
+    return this.write(() => this.doRecordLog(input))
+  }
+
+  cancelLog(logId: string, reason: string | null = null): Promise<void> {
+    return this.write(() => this.doCancelLog(logId, reason))
+  }
+
+  approveLog(logId: string): Promise<void> {
+    return this.write(() => this.doApproveLog(logId))
+  }
+
+  rejectLog(logId: string, reason: string | null = null): Promise<void> {
+    return this.write(() => this.doRejectLog(logId, reason))
+  }
+
+  approveLogs(logIds: readonly string[]): Promise<void> {
+    return this.write(() => this.doApproveLogs(logIds))
+  }
+
+  markPaid(memberId: string, month: DateString, resolution?: PendingResolution): Promise<Payout> {
+    return this.write(() => this.doMarkPaid(memberId, month, resolution))
+  }
+
+  cancelPayout(memberId: string, month: DateString): Promise<void> {
+    return this.write(() => this.doCancelPayout(memberId, month))
+  }
+
+  addMember(input: AddMemberInput): Promise<Member> {
+    return this.write(() => this.doAddMember(input))
+  }
+
+  updateMember(memberId: string, patch: MemberPatch): Promise<Member> {
+    return this.write(() => this.doUpdateMember(memberId, patch))
+  }
+
+  createChore(input: Omit<NewChoreInput, 'id' | 'sort_order'> & { sort_order?: number }): Promise<Chore> {
+    return this.write(() => this.doCreateChore(input))
+  }
+
+  updateChore(choreId: string, patch: ChorePatch): Promise<Chore> {
+    return this.write(() => this.doUpdateChore(choreId, patch))
+  }
+
+  setRequireApproval(isRequired: boolean): Promise<Household> {
+    return this.write(() => this.doSetRequireApproval(isRequired))
+  }
+
+  setAmountSettings(patch: Partial<AmountSettings>): Promise<Household> {
+    return this.write(() => this.doSetAmountSettings(patch))
+  }
+
+  setDuty(choreId: string, weekday: number, memberId: string | null): Promise<void> {
+    return this.write(() => this.doSetDuty(choreId, weekday, memberId))
+  }
+
+  private async write<T>(operation: () => Promise<T>): Promise<T> {
+    const result = await operation()
+    this.invalidate()
+    return result
+  }
+
   // 先に domain の関数で事前判定する（UI に分かりやすいエラーを返すため）。最終防衛線は DB の RLS / trigger。
   // 金額・status・日付範囲の最終決定は trigger なので、insert には上書きされてよい値を送る。
   // 戻り値は DB が返した行から作り、自分の getSnapshot は呼び直さない。
 
-  async recordLog(input: RecordLogInput): Promise<Log> {
+  private async doRecordLog(input: RecordLogInput): Promise<Log> {
     const { snapshot, actor, now, today } = await this.prepare()
     const target = findOrThrow(snapshot.members, input.memberId ?? actor.id, 'メンバー')
     const chore = findOrThrow(snapshot.chores, input.choreId, '家事')
@@ -141,7 +268,7 @@ export class SupabaseRepository implements Repository {
     return toLog(row as Record<string, unknown>)
   }
 
-  async cancelLog(logId: string, reason: string | null = null): Promise<void> {
+  private async doCancelLog(logId: string, reason: string | null = null): Promise<void> {
     const { snapshot, actor, now } = await this.prepare()
     const log = findOrThrow(snapshot.logs, logId, '記録')
     assertNotPaidLocked(snapshot, log)
@@ -173,17 +300,17 @@ export class SupabaseRepository implements Repository {
     )
   }
 
-  async approveLog(logId: string): Promise<void> {
+  private async doApproveLog(logId: string): Promise<void> {
     const context = await this.prepare()
     await this.reviewOne(context, logId, { type: 'approve' })
   }
 
-  async rejectLog(logId: string, reason: string | null = null): Promise<void> {
+  private async doRejectLog(logId: string, reason: string | null = null): Promise<void> {
     const context = await this.prepare()
     await this.reviewOne(context, logId, { type: 'reject', reason })
   }
 
-  async approveLogs(logIds: readonly string[]): Promise<void> {
+  private async doApproveLogs(logIds: readonly string[]): Promise<void> {
     const { snapshot, actor, now } = await this.prepare()
     for (const logId of logIds) {
       const log = findOrThrow(snapshot.logs, logId, '記録')
@@ -194,7 +321,7 @@ export class SupabaseRepository implements Repository {
     await this.execute(this.client.rpc('approve_logs', { ids: [...logIds] }))
   }
 
-  async markPaid(memberId: string, month: DateString, resolution?: PendingResolution): Promise<Payout> {
+  private async doMarkPaid(memberId: string, month: DateString, resolution?: PendingResolution): Promise<Payout> {
     const { snapshot, actor } = await this.prepare()
     if (actor.role !== 'parent') throw new RepositoryError('forbidden', '親だけが操作できます')
     const targetMonth = monthOf(month)
@@ -214,7 +341,7 @@ export class SupabaseRepository implements Repository {
     return toPayout(row as Record<string, unknown>)
   }
 
-  async cancelPayout(memberId: string, month: DateString): Promise<void> {
+  private async doCancelPayout(memberId: string, month: DateString): Promise<void> {
     const { snapshot, actor } = await this.prepare()
     if (actor.role !== 'parent') throw new RepositoryError('forbidden', '親だけが操作できます')
     const targetMonth = monthOf(month)
@@ -223,7 +350,7 @@ export class SupabaseRepository implements Repository {
     await this.execute(this.client.from('payouts').delete().eq('id', payout.id))
   }
 
-  async addMember(input: AddMemberInput): Promise<Member> {
+  private async doAddMember(input: AddMemberInput): Promise<Member> {
     const { snapshot, actor } = await this.prepare()
     const nextSortOrder = Math.max(-1, ...snapshot.members.map((member) => member.sort_order)) + 1
     const member = buildNewMember(actor, { ...input, id: crypto.randomUUID(), sort_order: nextSortOrder })
@@ -232,7 +359,7 @@ export class SupabaseRepository implements Repository {
     return toMember(row as Record<string, unknown>)
   }
 
-  async updateMember(memberId: string, patch: MemberPatch): Promise<Member> {
+  private async doUpdateMember(memberId: string, patch: MemberPatch): Promise<Member> {
     const { snapshot, actor } = await this.prepare()
     const target = findOrThrow(snapshot.members, memberId, 'メンバー')
     applyMemberUpdate(actor, target, patch, snapshot.members)
@@ -242,7 +369,7 @@ export class SupabaseRepository implements Repository {
     return toMember(row as Record<string, unknown>)
   }
 
-  async createChore(input: Omit<NewChoreInput, 'id' | 'sort_order'> & { sort_order?: number }): Promise<Chore> {
+  private async doCreateChore(input: Omit<NewChoreInput, 'id' | 'sort_order'> & { sort_order?: number }): Promise<Chore> {
     const { snapshot, actor } = await this.prepare()
     const nextSortOrder = Math.max(-1, ...snapshot.chores.map((chore) => chore.sort_order)) + 1
     const chore = buildNewChore(actor, {
@@ -254,7 +381,7 @@ export class SupabaseRepository implements Repository {
     return toChore(row as Record<string, unknown>)
   }
 
-  async updateChore(choreId: string, patch: ChorePatch): Promise<Chore> {
+  private async doUpdateChore(choreId: string, patch: ChorePatch): Promise<Chore> {
     const { snapshot, actor } = await this.prepare()
     const chore = findOrThrow(snapshot.chores, choreId, '家事')
     applyChoreUpdate(actor, chore, patch)
@@ -264,19 +391,19 @@ export class SupabaseRepository implements Repository {
     return toChore(row as Record<string, unknown>)
   }
 
-  async setRequireApproval(isRequired: boolean): Promise<Household> {
+  private async doSetRequireApproval(isRequired: boolean): Promise<Household> {
     const { snapshot, actor } = await this.prepare()
     if (actor.role !== 'parent') throw new RepositoryError('forbidden', '親だけが操作できます')
     return this.updateHousehold(snapshot.household.id, { require_approval: isRequired })
   }
 
-  async setAmountSettings(patch: Partial<AmountSettings>): Promise<Household> {
+  private async doSetAmountSettings(patch: Partial<AmountSettings>): Promise<Household> {
     const { snapshot, actor } = await this.prepare()
     applyAmountSettings(actor, snapshot.household, patch)
     return this.updateHousehold(snapshot.household.id, stripUndefined(patch))
   }
 
-  async setDuty(choreId: string, weekday: number, memberId: string | null): Promise<void> {
+  private async doSetDuty(choreId: string, weekday: number, memberId: string | null): Promise<void> {
     const { snapshot, actor } = await this.prepare()
     try {
       applyDutyChange(actor, snapshot.duties, snapshot.chores, snapshot.members, { choreId, weekday, memberId }, () =>

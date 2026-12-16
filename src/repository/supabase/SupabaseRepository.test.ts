@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DuplicateLogError, RepositoryError } from '../types'
 import type { RepositoryErrorCode } from '../types'
 import { toRepositoryError } from './errors'
@@ -111,8 +111,9 @@ function createMockClient(options: { userId?: string | null } = {}) {
   channel.on.mockReturnValue(channel)
   const client = {
     auth: {
-      getUser: vi.fn(async () =>
-        userId ? { data: { user: { id: userId } }, error: null } : { data: { user: null }, error: { message: 'no session' } },
+      getUser: vi.fn(),
+      getSession: vi.fn(async () =>
+        userId ? { data: { session: { user: { id: userId } } }, error: null } : { data: { session: null }, error: { message: 'no session' } },
       ),
     },
     from: vi.fn((table: string) => ({
@@ -123,6 +124,10 @@ function createMockClient(options: { userId?: string | null } = {}) {
   }
   return { client, channel }
 }
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('SupabaseRepository', () => {
   it('getSnapshot reads all 6 tables and builds a Snapshot for the signed-in member', async () => {
@@ -149,24 +154,82 @@ describe('SupabaseRepository', () => {
     expect(channel.subscribe).toHaveBeenCalledOnce()
   })
 
-  it('subscribe uses a distinct channel name per call and removes each channel on unsubscribe', () => {
+  it('multiple subscribers share one channel, which is removed only when the last one unsubscribes', () => {
     const { client } = createMockClient()
     const repo = new SupabaseRepository(client as never)
     const unsubscribeFirst = repo.subscribe(() => {})
     const unsubscribeSecond = repo.subscribe(() => {})
-    const [[firstName], [secondName]] = client.channel.mock.calls as unknown as [string][]
-    expect(firstName).not.toBe(secondName)
+    expect(client.channel).toHaveBeenCalledOnce()
     unsubscribeFirst()
+    expect(client.removeChannel).not.toHaveBeenCalled()
     unsubscribeSecond()
-    expect(client.removeChannel).toHaveBeenCalledTimes(2)
+    expect(client.removeChannel).toHaveBeenCalledOnce()
   })
 
-  it('subscribe calls the listener on a table change', () => {
+  it('re-subscribing after everyone left opens a channel with a new name', () => {
+    const { client } = createMockClient()
+    const repo = new SupabaseRepository(client as never)
+    repo.subscribe(() => {})()
+    repo.subscribe(() => {})()
+    const [[firstName], [secondName]] = client.channel.mock.calls as unknown as [string][]
+    expect(firstName).not.toBe(secondName)
+  })
+
+  it('getSnapshot uses getSession, not the server-verifying getUser', async () => {
+    const { client } = createMockClient()
+    await new SupabaseRepository(client as never).getSnapshot()
+    expect(client.auth.getSession).toHaveBeenCalledOnce()
+    expect(client.auth.getUser).not.toHaveBeenCalled()
+  })
+
+  it('three concurrent getSnapshot calls run one set of 6 selects', async () => {
+    const { client } = createMockClient()
+    const repo = new SupabaseRepository(client as never)
+    const [a, b, c] = await Promise.all([repo.getSnapshot(), repo.getSnapshot(), repo.getSnapshot()])
+    expect(client.from).toHaveBeenCalledTimes(6)
+    expect(b).toBe(a)
+    expect(c).toBe(a)
+  })
+
+  it('getSnapshot called after a write does not reuse a fetch that started before the write', async () => {
+    const { client, writes } = writeRepoParts()
+    void writes
+    const repo = new SupabaseRepository(client as never)
+    const stale = repo.getSnapshot()
+    await repo.setDuty('c1', 2, null)
+    const fresh = repo.getSnapshot()
+    expect(fresh).not.toBe(stale)
+    await Promise.all([stale, fresh])
+  })
+
+  it('a finished fetch is not reused by a later call', async () => {
+    const { client } = createMockClient()
+    const repo = new SupabaseRepository(client as never)
+    await repo.getSnapshot()
+    await repo.getSnapshot()
+    expect(client.from).toHaveBeenCalledTimes(12)
+  })
+
+  it('a burst of Realtime events calls the listener once after the debounce', () => {
+    vi.useFakeTimers()
     const { client, channel } = createMockClient()
     const listener = vi.fn()
     new SupabaseRepository(client as never).subscribe(listener)
-    channel.on.mock.calls[0][2]()
+    for (const call of channel.on.mock.calls) call[2]()
+    expect(listener).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1000)
     expect(listener).toHaveBeenCalledOnce()
+  })
+
+  it('a Realtime event after unsubscribe does not call the listener', () => {
+    vi.useFakeTimers()
+    const { client, channel } = createMockClient()
+    const listener = vi.fn()
+    const unsubscribe = new SupabaseRepository(client as never).subscribe(listener)
+    channel.on.mock.calls[0][2]()
+    unsubscribe()
+    vi.advanceTimersByTime(1000)
+    expect(listener).not.toHaveBeenCalled()
   })
 
   it('subscribe calls the listener when the page becomes visible again', () => {
@@ -217,6 +280,7 @@ function createWriteClient(
   results: Record<string, WriteResult | ((ops: RecordedCall['ops']) => WriteResult)> = {},
 ) {
   const calls: RecordedCall[] = []
+  const channelStub = { on: vi.fn(() => channelStub), subscribe: vi.fn() }
   const resolve = (call: RecordedCall, fallback: WriteResult): WriteResult => {
     const result = results[call.rpc ?? call.table ?? '']
     return typeof result === 'function' ? result(call.ops) : (result ?? fallback)
@@ -240,9 +304,11 @@ function createWriteClient(
     return proxy
   }
   const client = {
-    auth: { getUser: vi.fn(async () => ({ data: { user: { id: userId } }, error: null })) },
+    auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: userId } } }, error: null })) },
     from: vi.fn((table: string) => builder({ table, ops: [] })),
     rpc: vi.fn((name: string, args: unknown) => builder({ rpc: name, ops: [['rpc', [args]]] })),
+    channel: vi.fn(() => channelStub),
+    removeChannel: vi.fn(async () => 'ok'),
   }
   const writes = () => calls.filter((call) => !(call.ops.length === 1 && call.ops[0][1][0] === '*'))
   return { client, writes }
@@ -433,12 +499,43 @@ describe('SupabaseRepository writes', () => {
     expect(writes()).toEqual([])
   })
 
+  it('calls every listener immediately after a successful write', async () => {
+    const { repo } = newRepo(PARENT)
+    const first = vi.fn()
+    const second = vi.fn()
+    repo.subscribe(first)
+    repo.subscribe(second)
+    await repo.setDuty('c1', 2, null)
+    expect(first).toHaveBeenCalledOnce()
+    expect(second).toHaveBeenCalledOnce()
+  })
+
+  it('does not call listeners when the write fails', async () => {
+    const { repo } = newRepo(PARENT, { duties: { data: null, error: { code: 'P0001', message: 'forbidden' } } })
+    const listener = vi.fn()
+    repo.subscribe(listener)
+    await expect(repo.setDuty('c1', 2, null)).rejects.toThrow()
+    expect(listener).not.toHaveBeenCalled()
+  })
+
+  it('does not call a listener after it unsubscribed', async () => {
+    const { repo } = newRepo(PARENT)
+    const listener = vi.fn()
+    repo.subscribe(listener)()
+    await repo.setDuty('c1', 2, null)
+    expect(listener).not.toHaveBeenCalled()
+  })
+
   it('does not call getSnapshot again after writing (reads happen only before the write)', async () => {
     const { repo, client } = newRepo(PARENT, { mark_paid: { data: PAYOUT_ROW, error: null } })
     await repo.markPaid('m2', '2026-12-01', 'approve_pending')
-    expect(client.auth.getUser).toHaveBeenCalledOnce()
+    expect(client.auth.getSession).toHaveBeenCalledOnce()
   })
 })
+
+function writeRepoParts() {
+  return createWriteClient('u1')
+}
 
 function toDay(): string {
   return toJstDateString(new Date())
