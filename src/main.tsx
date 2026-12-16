@@ -1,15 +1,16 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { App } from './App'
+import { Root } from './App'
+import { supabase } from './lib/supabase'
 import { createRepository, SEED_PARENT_ID } from './repository'
 import './index.css'
 
-function createRepositoryFor(actorMemberId: string) {
+function createDemoRepositoryFor(actorMemberId: string) {
   return createRepository({ actorMemberId })
 }
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App createRepositoryFor={createRepositoryFor} initialActorMemberId={SEED_PARENT_ID} />
+    <Root supabaseClient={supabase} createDemoRepositoryFor={createDemoRepositoryFor} demoActorMemberId={SEED_PARENT_ID} />
   </StrictMode>,
 )

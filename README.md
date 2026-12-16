@@ -15,11 +15,11 @@ npm run build   # 型チェック＋ビルド
 
 ## デモモード
 
-現在はデモモードのみ。
+環境変数 `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` が**未設定**のときのモード（`npm run dev` を何も設定せずに動かした状態）。
 
 - データはブラウザの localStorage（キー `kaji-bank.demo.v1`）にだけ保存される。サーバには送られず、ブラウザや端末をまたいで共有もされない
 - 画面上部の「操作するメンバー」で親・子を切り替えて、両方の画面を1つのブラウザで試せる。切り替えるとタブ構成と起動画面も変わる
-- Supabase モード（家族ごとのログイン・端末間の同期）は次フェーズで実装予定。デモモードにはログインがなく、設定画面のログアウトは無効表示
+- ログインはなく、設定画面のログアウトは無効表示。家族ごとのログイン・端末間の同期は Supabase モード（下記）
 
 ## ロールと権限
 
@@ -62,12 +62,132 @@ npm run build   # 型チェック＋ビルド
 
 ## Supabase の手順
 
-次フェーズで追記。
+### デモモードとの違い
+
+| | デモモード | Supabase モード |
+|---|---|---|
+| 切り替え | 環境変数なし | `VITE_SUPABASE_URL` と `VITE_SUPABASE_ANON_KEY` の**両方**がある |
+| データ | ブラウザの localStorage のみ | Supabase の Postgres。端末間でリアルタイムに同期 |
+| ログイン | なし（「操作するメンバー」で切り替え） | ユーザー名＋パスワード。親・子それぞれが自分の端末でログイン |
+| 用途 | 試す・開発 | 家族での運用（公開 URL はこちらだけで運用する） |
+
+- デモモードのデータは Supabase に**移行されない**（移行機能はない）。Supabase モードは空の状態から始める
+- 認証は個人アカウント。ユーザー名は内部で `<ユーザー名>@kaji.invalid` の合成メールになり、メール確認はしない。パスワードを忘れたら親が設定画面から再設定する（メールでの自己復旧はできない）。ユーザー名は `^[a-z0-9_-]{3,20}$`
+- 子のアカウントは、親が設定画面から発行する（Edge Function `admin-account`）。発行した認証情報は親が家族に直接渡す
+
+### ローカル開発
+
+前提：Docker が起動していること。Supabase CLI は `npx supabase ...` でもよい（以下は `supabase` と書く）。
+
+```
+supabase start                # ローカルの Supabase を起動（初回はイメージ取得で時間がかかる）
+supabase db reset             # migration（supabase/migrations/）を流し直し、supabase/seed.sql を投入
+supabase test db              # pgTAP（supabase/tests/*.test.sql。RLS・trigger・RPC）
+npm run test:integration      # 結合テスト（ローカルの Supabase が起動・seed 済みであること）
+supabase status               # URL とキーの確認
+supabase stop
+```
+
+ポート（`supabase/config.toml`。他プロジェクトとの衝突を避けて既定値から変えている）：API `54421`、DB `54422`、Studio `54423`。API の URL は `http://127.0.0.1:54421`。
+
+**ローカルで Supabase モードのアプリを動かす**
+
+1. `supabase status -o env` で出る `API_URL` と `ANON_KEY` を、プロジェクト直下の `.env.local` に書く（`.env.local` は git 管理外。コミットしない）
+
+   ```
+   VITE_SUPABASE_URL=http://127.0.0.1:54421
+   VITE_SUPABASE_ANON_KEY=<ANON_KEY の値>
+   ```
+2. `npm run dev` → ログイン画面が出る。`.env.local` を消す（または値を空にする）とデモモードに戻る
+
+**seed のログイン用ユーザー**（ローカル専用。パスワードは全員共通 `local-pass-1234`。本番には絶対に流さない）
+
+| ロール | ユーザー名（ログイン画面に入力） | メンバー名 |
+|---|---|---|
+| 親 | `mama`（`mama@kaji.invalid`） | ママ |
+| 子 | `taro`（`taro@kaji.invalid`） | たろう |
+| 子 | `hanako`（`hanako@kaji.invalid`） | はなこ |
+
+世帯は「わが家」、家事は洗濯・食器洗い・掃除の3つ。
+
+### 本番の準備（H-1〜H-5）
+
+#### H-1 Supabase プロジェクトを作る
+
+1. [supabase.com](https://supabase.com) にサインインし、「New project」で無料プラン（Free）のプロジェクトを作る。リージョンは近いところ（東京など）、DB パスワードは控えておく
+2. 左メニュー「Authentication」→「Sign In / Providers」→ Email で **「Confirm email」を OFF** にして保存（合成メール `@kaji.invalid` は届かないので、ON だとログインできない）
+3. 「Authentication」→「Sessions」の **「Time-box user sessions」と「Inactivity timeout」は設定しない**（空のまま）。電波が悪いだけで勝手にログアウトさせないため
+4. 「Project Settings」→「API」で、Project URL と anon (public) key を控える（H-5 で使う）。`service_role` キーは使わない・どこにも貼らない
+
+#### H-2 migration を本番に適用する
+
+```
+supabase login
+supabase link --project-ref <プロジェクトの Reference ID>   # Project Settings → General で確認
+supabase db push                                            # supabase/migrations/ を本番に適用
+```
+
+`seed.sql` は `db push` では流れない（流してはいけない）。
+
+#### H-3 Edge Function をデプロイする
+
+```
+supabase functions deploy admin-account
+```
+
+`SUPABASE_URL` と `SUPABASE_SERVICE_ROLE_KEY` は Supabase 側が Edge Function の環境変数として自動で入れる。**service_role キーはクライアント（`VITE_*`・ブラウザ）に出さない**。Function は呼び出した人の JWT で親かどうかを確かめてから、service_role で auth ユーザーを作る。
+
+#### H-4 最初の親アカウントを作る
+
+最初の親は設定画面から作れない（ログインできる親がまだいない）ので、Dashboard で作る。
+
+1. 「Authentication」→「Users」→「Add user」→「Create new user」で、Email に `<ユーザー名>@kaji.invalid`（例 `mama@kaji.invalid`）、Password を入れ、**「Auto Confirm User」にチェック**して作成
+2. 「SQL Editor」で次を実行する（`declare` 内の `v_email`・世帯名・名前・色・絵文字を書き換える。ユーザーがなければエラーで止まる。何度も流すと世帯が増えるので、1回だけ実行する）。SQL Editor は postgres 権限で動くので、service_role しか書けない `members.user_id` も書ける
+
+```sql
+do $$
+declare
+  v_email     text := 'mama@kaji.invalid';  -- 手順1で作ったユーザーのメール
+  v_household text := 'わが家';
+  v_name      text := 'ママ';
+  v_color     text := '#e76f51';
+  v_emoji     text := '👩';
+  v_user_id   uuid;
+  v_household_id uuid;
+begin
+  select id into v_user_id from auth.users where email = v_email;
+  if v_user_id is null then
+    raise exception 'auth.users に % がない。手順1を確認する', v_email;
+  end if;
+
+  insert into households (name) values (v_household) returning id into v_household_id;
+
+  insert into members (household_id, user_id, role, name, color, emoji, sort_order)
+  values (v_household_id, v_user_id, 'parent', v_name, v_color, v_emoji, 0);
+end $$;
+```
+
+3. アプリの公開 URL でそのユーザー名・パスワードでログインし、設定画面から子のアカウントを発行する（子ごとにユーザー名とパスワードを決めて、親が本人に渡す）。家族の端末では URL を開いてログイン →「ホーム画面に追加」
+
+#### H-5 Vercel に環境変数を設定する
+
+1. Vercel のプロジェクト →「Settings」→「Environment Variables」に `VITE_SUPABASE_URL`（Project URL）と `VITE_SUPABASE_ANON_KEY`（anon key）を追加（Production・Preview）
+2. 「Deployments」から再デプロイする（`VITE_*` はビルド時に埋め込まれるので、設定しただけでは反映されない）
+3. 2台の端末で別々のメンバー（子と親など）でログインし、一方の記録・承認がもう一方に自動で反映されることを確認する（spec 7章の受け入れ条件）
+
+### 無料プランの注意
+
+無料プランは **7日間アクセスがないとプロジェクトが一時停止**する。止まるとアプリはログインも読み込みもできなくなる。再開は Supabase の Dashboard でプロジェクトを開き、「Restore project」を押す（データは保持される。復帰まで数分かかる）。毎週家族の誰かが使えば止まらない。
 
 ## 仮定と違う判断をした箇所
 
 - 今月画面の「（支払い済み）」は、稼いだ（承認済みの金額がある）全員に payout がある場合のみ付く。誰も稼いでいない月は未払い扱い（spec は単位を明記していない）
 - 依頼（お願い）は廃止し、頻度「1回だけ」の家事に一本化した（`docs/architecture.md` の 8章）。廃止前の依頼経由のログ（`chore_id` なし）は履歴に残し、回数には数えず金額のみ計上する
-- デモモードでは `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` が設定されていても、警告を出して LocalRepository で起動する
+- Supabase モードの「今日」の差し替え（`app.today`）は postgres 接続でのみ効く。クライアント（authenticated / anon）からは無視される（テスト・seed 用）
+- anon（未ログイン）の select は 0 件ではなく permission denied（spec より厳しい）
+- `members.user_id` の書き込みは service_role（Edge Function）と postgres（SQL Editor・migration）だけ。親でも client からは紐づけ・変更できない
+- 子の記録は、自動承認の世帯でも trigger が `reviewed_by`・金額を必ず上書きする。client が送った status・金額は信用しない
+- 最後の有効な親を子にする・無効化する・削除することは DB でも拒否する（DB のエラーは汎用の forbidden。UI のメッセージは domain の事前判定で出す）
+- 承認・支払いは RPC（`approve_logs`・`mark_paid`）経由。`mark_paid` は対象行をロックしてから合計する
 - `monthOf` は月を月初日の `'YYYY-MM-01'` で返す（spec の `month` = 月初日に合わせた）
 - 設定画面の管理タブへの誘導は文言のみで、ボタンやリンクはない。文言は「家事・金額」だが、実際のセグメント名は「家事と金額」

@@ -225,3 +225,183 @@ T-001 → T-015
 - 触ってよいファイル：`README.md`
 - 完成の条件：書かれたコマンド・キー・権限が実装と一致（指示役が突き合わせる）、`npm test && npm run build`
 - 依存：T-017〜T-022
+
+---
+
+# 第3弾：Supabase モード（2026-12-16）
+
+目的：環境変数を入れると、家族それぞれのスマホでログインして同じデータを使える状態にする（`docs/architecture.md` の全体像どおり）。
+統合用ブランチ：`orch/kaji-supabase`（main から作成済み）
+
+## 決まったこと（人間に確認済み）
+- DB のテストは、手元の Docker で動かすローカル Supabase で回す（`supabase test db`・pgTAP）。本番の DB には触らない
+- 公開 URL は Supabase モードだけにする。デモは `npm run dev`（環境変数なし）で動かす。環境変数がなければデモになる仕組みは残す
+- デモの localStorage のデータは Supabase に移さない
+
+## 設計の前提（S-001 で docs に固定し、以降のタスクはこれを正とする）
+- テーブル：households / members / chores（`schedule jsonb`）/ duties（`unique (chore_id, weekday)`）/ logs（`chore_id not null`。request_id は持たない）/ payouts。requests は作らない
+- 世帯をまたぐ参照は、複合 FK（`(household_id, id)`）で DB に弾かせる。trigger で毎回チェックしない
+- 書き込みの経路：
+  | Repository メソッド | Supabase での実体 |
+  |---|---|
+  | recordLog | logs への insert（金額・status・日付範囲・重複・支払いロックは trigger） |
+  | cancelLog | 子：自分の pending を delete（RLS）。親：status を rejected に update |
+  | approveLog / rejectLog | logs の update（親のみ） |
+  | approveLogs | RPC `approve_logs(ids uuid[])`（全件成功か全件失敗か） |
+  | markPaid | RPC `mark_paid(member_id, month, resolution)`（確認待ちの処理→承認済み合計の計算→payout の insert を1トランザクションで） |
+  | cancelPayout | payouts の delete（親のみ） |
+  | addMember / updateMember | members の insert / update（列の制限・最後の親の保護は trigger） |
+  | createChore / updateChore | chores の insert / update（親のみ。schedule の形は check 制約か trigger で検査） |
+  | setRequireApproval / setAmountSettings | households の update（親のみ） |
+  | setDuty | duties の upsert / delete（親のみ。割り当てるメンバーは有効な人だけ） |
+  | アカウント発行・パスワード再設定 | Edge Function（Repository の外） |
+- 「1回だけ」の家事の重複（日付を問わず1件）は、unique index では表せない。そのため trigger で検査し、同時に記録されたときに両方通らないよう、chores の該当行を `for update` でロックしてから数える
+- DB エラーの契約：trigger と RPC は `raise exception '<RepositoryErrorCode>'`（message は `paid_locked` や `out_of_range` などのコードそのもの）で落とす。重複だけは unique 違反（23505）か message `duplicate` で、SupabaseRepository が既存の log を取り直して `DuplicateLogError` にする
+- `my_member_id()` / `is_parent()` は、**有効な（is_active）メンバーだけ**を返す。親が無効化したアカウントは、JWT が切れる前でも権限を失う
+- Realtime の購読対象は6テーブル全部にする（spec は logs / payouts だけだけど、親が当番表や金額を変えたときも、子の画面に反映させたいため）。通知は「再取得してね」の合図としてだけ使う
+- getSnapshot は全テーブルを丸ごと取得する（1世帯・年に数千行程度の想定）。logs が増えて重くなったら期間で絞る（今はやらない）
+
+## 依存関係
+
+```
+S-001 ─┬→ S-002 → S-003 → S-004 → S-005 ─┐        （DB 系：ローカル Supabase を使うので直列）
+       │                    └→ S-006      │
+       ├→ S-007 ─────────────────────────┤
+       └→ S-008 → S-009 ──────────────────┴→ S-010 → S-011
+                                             S-005, S-010 → S-012
+                                             全部 → S-013
+```
+
+- **ローカル Supabase（Docker）を使うタスク（S-002〜S-005、S-012）は、同時に1つまで**。コンテナとポートを共有するため
+- Opus の最終レビューを挟むタスク（権限まわり）：S-003、S-004、S-005、S-006
+
+全タスク共通の完成の条件：`npm test && npm run build` が通ること。DB 系のタスクはさらに `supabase db reset && supabase test db` が通ること。
+migration はローカルで `db reset` するだけで、本番（リモート）には適用しない（H-2 で人間がやる）。
+
+---
+
+### S-001 spec・architecture・CLAUDE.md を Supabase フェーズ向けに更新
+- 種類：logic（docs のみ）
+- やること：
+  - spec 3章を今のモデルに書き直す：requests と logs.request_id、`logs_request_unique`、依頼の RPC、子による chores の列制限の記述を削除する。duties テーブルと `chores.schedule` を追加し、「1回だけ」の重複の扱いを書く
+  - spec 3章「Realtime」の購読対象を6テーブルにする
+  - architecture.md に、上の「設計の前提」の書き込み経路の表と DB エラーの契約を追記し、ディレクトリ案に `supabase/tests/` と `src/repository/supabase/` を足す
+  - CLAUDE.md の「現在のスコープ」を Supabase フェーズに更新する
+- 触ってよいファイル：`docs/**`、`CLAUDE.md`
+- 完成の条件：`grep -n -E "request_id|logs_request_unique|report_request|reward_yen" docs/kaji-app-spec-for-claude-code.md` の結果が0件か、「採用しない」と明記した箇所だけ（報告に一覧を書く）。`npm test && npm run build`
+- 依存：なし
+- 状態：pending
+
+### S-002 Supabase 初期化とテーブル定義
+- 種類：logic（DB）
+- やること：`supabase init`。migration `0001_schema.sql` で6テーブル、複合 FK、check 制約（金額 >= 0、weekday 0〜6、`payouts.month` は月初日、ユーザー名の形式は Edge Function 側で検査するのでここではしない）、`logs_chore_day_unique`、`unique (member_id, month)`、`unique (chore_id, weekday)`、`unique (user_id)` を作る。全テーブルに `household_id`。`supabase/seed.sql` にローカル用の初期データ（1世帯・親1／子2・家事3つ。auth.users もローカル用に作る）
+- 触ってよいファイル：`supabase/config.toml`、`supabase/migrations/*_schema.sql`、`supabase/seed.sql`、`supabase/tests/schema.test.sql`、`.gitignore`
+- 完成の条件：`supabase db reset && supabase test db` が通る。pgTAP で、6テーブルの存在、一意制約（同日同家事の2件目は失敗、rejected なら通る）、別世帯の chore を参照する log が FK で失敗することを確認
+- 依存：S-001
+- 状態：pending
+
+### S-003 RLS とヘルパー関数
+- 種類：logic（DB・権限）
+- やること：migration `0002_rls.sql`。`my_member_id()` / `my_household_id()` / `is_parent()`（`security definer`・`set search_path = public`・有効なメンバーだけ）。全テーブルで RLS を有効化し、spec 3章の RLS の表どおりにポリシーを作る。anon には何も許可しない
+- 触ってよいファイル：`supabase/migrations/*_rls.sql`、`supabase/tests/rls.test.sql`
+- 完成の条件：`supabase db reset && supabase test db`。pgTAP で、親・子・anon・別世帯のユーザー・無効化されたメンバーの各ロールについて、spec の表の許可と拒否を両方確認する（子が他人の log を insert できない、子が status を approved で insert できない、子が chores・duties・households を変えられない、anon は select も0件、など）
+- 依存：S-002
+- 状態：pending（Opus の最終レビュー対象）
+
+### S-004 trigger（記録・メンバー・当番表のルール）
+- 種類：logic（DB・権限）
+- やること：migration `0003_triggers.sql`。`src/domain/` と同じ結果になるように書く：
+  - logs の insert：金額の上書き（当番表と `log_date` の曜日。`amountForLog` と同じ判定）、status の強制（`resolveApproval` と同じ）、記録日の範囲（JST の今日から過去7日、未来日は不可）、「1回だけ」の重複（chores 行を `for update`）、支払い済みロック、無効な家事・メンバーへの記録の拒否
+  - logs の update / delete：支払い済みロック、status の遷移（pending → approved / rejected、approved → rejected のみ）
+  - members：子は自分の color / emoji だけ、最後の有効な親を子にする・無効化するのを拒否
+  - duties：無効なメンバーの割り当てを拒否
+  - chores：schedule の形の検査（`isValidSchedule` と同じ）
+  - エラーは「設計の前提」の契約どおり、message を RepositoryErrorCode にする
+- 触ってよいファイル：`supabase/migrations/*_triggers.sql`、`supabase/tests/triggers.test.sql`
+- 完成の条件：`supabase db reset && supabase test db`。`src/domain/logRules.test.ts`・`amounts.test.ts`・`memberRules.test.ts`・`duties.test.ts`・`schedule.test.ts` の主なケースを pgTAP に移植する（JST 0:00 の境界、7日前と8日前、当番の人と当番でない人の金額、代理記録はやった人で判定、once の重複、支払い済み月のロックが他のメンバーには効かないこと、最後の親）。どのケースを移したか報告に一覧を書く
+- 依存：S-003
+- 状態：pending（Opus の最終レビュー対象）
+
+### S-005 RPC と Realtime
+- 種類：logic（DB・権限）
+- やること：migration `0004_rpc_realtime.sql`。`approve_logs(ids uuid[])`、`mark_paid(member_id uuid, month date, resolution text)`（`planPendingResolution` と同じ判定。確認待ちが残っていて resolution が null なら `pending_logs_remain`、すでに支払い済みなら `already_paid`）。どちらも呼び出し元が親であることを関数の中で検査する（`security invoker` で RLS を効かせる。definer にするなら検査を必須にする）。6テーブルを `supabase_realtime` publication に追加
+- 触ってよいファイル：`supabase/migrations/*_rpc_realtime.sql`、`supabase/tests/rpc.test.sql`
+- 完成の条件：`supabase db reset && supabase test db`。pgTAP で、approve_logs の途中に支払い済みの log が混ざると全件が変わらないこと、mark_paid の3通り（確認待ちなし／まとめて承認／まとめて却下）の金額、子が呼ぶと失敗すること、publication に6テーブルあること
+- 依存：S-004
+- 状態：pending（Opus の最終レビュー対象）
+
+### S-006 Edge Function（アカウント発行・パスワード再設定）
+- 種類：logic（認証）
+- やること：`supabase/functions/admin-account/`。`create`（member_id・ユーザー名・パスワード）と `reset_password`（member_id・新パスワード）。呼び出し元の JWT から member を引いて、有効な親で同じ世帯かを検査してから、service_role で `auth.admin.createUser`（`<ユーザー名>@kaji.invalid`・email_confirm: true）→ `members.user_id` の紐づけまでを行う。紐づけで失敗したら作った auth ユーザーを消す。入力検査と権限判定は Deno 依存のない純粋関数（`supabase/functions/admin-account/rules.ts`）に分けて、Vitest でテストする
+- 触ってよいファイル：`supabase/functions/admin-account/**`、`vite.config.ts` の test.include（functions のテストを拾う設定だけ）
+- 完成の条件：`npm test -- admin-account` が通る（ユーザー名の正規表現 `^[a-z0-9_-]{3,20}$` の境界、パスワードの最小長、子・別世帯・無効な親からの呼び出しの拒否、すでに user_id があるメンバーへの create の拒否）。handler 全体の動作は Opus レビューと H-4 の手動確認で見る
+- 依存：S-003
+- 状態：pending（Opus の最終レビュー対象）
+
+### S-007 Supabase クライアントとログイン
+- 種類：ui
+- やること：`@supabase/supabase-js` を追加。`src/lib/supabase.ts`（`persistSession: true`・`autoRefreshToken: true`）。`src/auth/` に、セッション判定（起動時は `getSession()` だけで判定し、ネットワークを待たない。ログイン画面に戻すのは `onAuthStateChange` の `SIGNED_OUT` だけ）と、ログイン画面（ユーザー名＋パスワード、`autocomplete="username"` / `"current-password"`、最後に使ったユーザー名を localStorage に覚えて初期入力、失敗時は「ユーザー名またはパスワードが違います」）
+- 触ってよいファイル：`package.json`、lockfile、`src/lib/supabase.ts`、`src/auth/**`、`src/features/login/**`
+- 完成の条件：`npm test -- auth login` が通る（supabase クライアントはモック。セッションがあればログイン画面を出さない、fetch の失敗ではログアウトしない、SIGNED_OUT でログイン画面に戻る、ユーザー名の記憶）
+- 見た目の条件：ログイン画面を 375px で（S-010 でつなぐまでは、テスト用のマウントで確認）
+- 依存：S-001
+- 状態：pending
+
+### S-008 SupabaseRepository（読み取り・購読・エラー変換）
+- 種類：logic
+- やること：`src/repository/supabase/SupabaseRepository.ts` を作る。getSnapshot（`actorMemberId` は自分の member）、subscribe（6テーブルの postgres_changes と `visibilitychange` で listener を呼ぶ。解除でチャンネルを外す）、DB エラー → `RepositoryError` / `DuplicateLogError` の変換（「設計の前提」の契約どおり）。書き込みメソッドは S-009 で実装するので、ここでは未実装のエラーを投げる
+- 触ってよいファイル：`src/repository/supabase/**`
+- 完成の条件：`npm test -- SupabaseRepository` が通る（クライアントはモック。エラー変換は契約のコード全部、23505 で既存 log を取り直して DuplicateLogError になること、購読の解除）
+- 依存：S-001
+- 状態：pending
+
+### S-009 SupabaseRepository（書き込み）
+- 種類：logic
+- やること：「設計の前提」の表どおりに、Repository の書き込みメソッドを全部実装する。UI の事前判定として、今までどおり domain の関数を先に呼んでから書き込む（DB が最終防衛線）
+- 触ってよいファイル：`src/repository/supabase/**`
+- 完成の条件：`npm test -- SupabaseRepository` が通る（クライアントはモック。各メソッドが表どおりのテーブル・RPC を呼ぶこと、cancelLog が親と子で別の操作になること、markPaid の resolution の受け渡し）
+- 依存：S-008
+- 状態：pending
+
+### S-010 起動時の切り替えとつなぎ込み
+- 種類：ui
+- やること：`src/repository/index.ts` の警告を消し、環境変数があれば「ログイン → SupabaseRepository」、なければ今のデモ（メンバー切替あり）にする。Supabase モードではデモのメンバー切替と「デモモード」表示を出さない。ログインしたのに有効なメンバーに紐づいていない場合は、その旨とログアウトボタンを出す
+- 触ってよいファイル：`src/main.tsx`、`src/App.tsx`、`src/repository/index.ts`、`src/components/Shell.tsx`、`src/shell.test.tsx`、`src/auth/**`
+- 完成の条件：`npm test -- shell auth` が通る（環境変数の有無での切り替え、未ログイン→ログイン画面、紐づけなし→案内）。環境変数なしの `npm run dev` が今までどおりデモで動く
+- 見た目の条件：`/` を 375px で、ログイン画面とログイン後のホーム（ローカル Supabase につないで確認）
+- 依存：S-007、S-009
+- 状態：pending
+
+### S-011 設定画面：ログアウト・アカウント発行・パスワード再設定
+- 種類：ui
+- やること：AccountSection のログアウトを有効にする（Supabase モードのみ）。親の設定画面のメンバー一覧に「アカウント発行」（未発行のメンバー）と「パスワード再設定」（発行済み）を出し、S-006 の Edge Function を呼ぶ。デモモードでは今までどおり無効表示。PWA の案内に「ホーム画面に追加した後、PWA 側で一度ログインする」を足す（iOS は Safari とストレージが別のため）
+- 触ってよいファイル：`src/features/settings/**`
+- 完成の条件：`npm test -- settings` が通る（Edge Function の呼び出しはモック。子には出ない、発行済みには発行ボタンが出ない、ユーザー名の形式エラーを送信前に出す）
+- 見た目の条件：設定画面を親・子それぞれ 375px で
+- 依存：S-006、S-010
+- 状態：pending
+
+### S-012 結合テスト（ローカル Supabase × SupabaseRepository）
+- 種類：logic（DB）
+- やること：`npm run test:integration`（別の vitest 設定。ローカル Supabase が起動していなければ、理由を出して失敗させる）。seed の親・子でサインインした2つの SupabaseRepository で、記録 → 承認 → 支払い、重複が DuplicateLogError になる、子の不正な操作が RepositoryError になる、片方の書き込みで、もう片方の subscribe が呼ばれる、を確認する
+- 触ってよいファイル：`package.json`（scripts のみ）、`vitest.integration.config.ts`、`src/repository/supabase/*.integration.test.ts`
+- 完成の条件：`supabase db reset && npm run test:integration` が通る。通常の `npm test` には含まれないこと
+- 依存：S-005、S-010
+- 状態：pending
+
+### S-013 README（Supabase の手順）
+- 種類：logic（docs）
+- やること：README の「Supabase の手順」を書く：ローカル開発（Docker・`supabase start`・テスト）、本番の準備（H-1〜H-5 を画面操作レベルで）、最初の親アカウントの作り方（SQL）、デモモードとの違い、無料プランの注意（7日間アクセスがないと一時停止する）
+- 触ってよいファイル：`README.md`
+- 完成の条件：書かれたコマンド・ファイル名・環境変数が実装と一致する（指示役が突き合わせる）。`npm test && npm run build`
+- 依存：S-001〜S-012
+- 状態：pending
+
+---
+
+## 人間の作業（S-013 の README に沿って、マージ前後にやる）
+- H-1：Supabase でプロジェクトを作る（無料プラン）。Auth の設定で「Confirm email」を OFF、セッションのタイムボックスと非アクティブタイムアウトは設定しない
+- H-2：`supabase link` → `supabase db push` で migration を本番に適用（指示役がやる場合は、その都度確認する）
+- H-3：`supabase functions deploy admin-account`
+- H-4：最初の親アカウントを作る（README の SQL）→ ログインして、子のアカウントを設定画面から発行する
+- H-5：Vercel に `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` を設定して再デプロイ → 2台の端末で、記録・承認が自動で反映されることを確認（spec 7章の受け入れ条件）
