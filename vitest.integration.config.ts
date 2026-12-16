@@ -47,6 +47,8 @@ export default defineConfig({
     // 同じ DB・同じ世帯を触るのでファイルもテストも直列にする
     fileParallelism: false,
     testTimeout: 30_000,
-    hookTimeout: 30_000,
+    // beforeAll のサインインのリトライ上限（60秒）より長くする。どれも超えたら必ず失敗で終わる
+    hookTimeout: 90_000,
+    teardownTimeout: 10_000,
   },
 })
