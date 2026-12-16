@@ -30,11 +30,28 @@ interface Session {
   repo: SupabaseRepository
 }
 
+const SIGN_IN_TIMEOUT_MS = 30_000
+const SIGN_IN_RETRY_INTERVAL_MS = 500
+
+// supabase db reset 直後は auth コンテナが再起動中で、API が応答しても一時的にサインインできないことがある。
+// 固定 sleep ではなく、成功するまで短い間隔でリトライし、時間切れなら最後のエラーを添えて失敗させる
 async function signIn(name: string): Promise<Session> {
   const client = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } })
-  const { error } = await client.auth.signInWithPassword({ email: `${name}@kaji.invalid`, password: SEED_PASSWORD })
-  if (error) throw new Error(`${name} でサインインできません（supabase db reset 済みですか？）: ${error.message}`)
-  return { client, repo: new SupabaseRepository(client) }
+  const deadline = Date.now() + SIGN_IN_TIMEOUT_MS
+  let lastMessage = ''
+  while (Date.now() < deadline) {
+    try {
+      const { error } = await client.auth.signInWithPassword({ email: `${name}@kaji.invalid`, password: SEED_PASSWORD })
+      if (!error) return { client, repo: new SupabaseRepository(client) }
+      lastMessage = error.message
+    } catch (cause) {
+      lastMessage = cause instanceof Error ? cause.message : String(cause)
+    }
+    await new Promise((resolve) => setTimeout(resolve, SIGN_IN_RETRY_INTERVAL_MS))
+  }
+  throw new Error(
+    `${name} で ${SIGN_IN_TIMEOUT_MS}ms 以内にサインインできませんでした（auth 未起動、または seed 未投入。supabase db reset 済みですか？）: ${lastMessage}`,
+  )
 }
 
 const todayJst = () => toJstDateString(new Date())
