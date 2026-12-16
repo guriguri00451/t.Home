@@ -30,3 +30,5 @@
 | 2026-12-16 | S-007 | Sonnet | 1,2 | needs-human-review | auth/login 合格・325件。375px(iframe)で確認、崩れなし。人間確認：ログイン画面の見た目 |
 | 2026-12-16 | S-002 | Sonnet | 1 | completed | schema+seed+pgTAP 12件。ローカル Supabase のポートを 544xx に変更（別プロジェクトと衝突回避）。seed: mama/taro/hanako@kaji.invalid / local-pass-1234 |
 | 2026-12-16 | S-009 | Sonnet | 1 | completed | 書き込み実装。349件。RPC 契約：approve_logs(ids)、mark_paid(member_id, month, resolution) は payouts 行を返す前提→S-005 で合わせる |
+| 2026-12-16 | S-010 | Sonnet | 1,2 | needs-human-review | shell/auth 合格・354件。ログイン画面は指示役が375px確認。ログイン後ホームはワーカーが実機（mama=親4タブ/taro=子3タブ、デモ表示なし）確認済みとの報告を採用。人間確認：.env.local にローカルの URL(http://127.0.0.1:54421)/anon key を入れて npm run dev |
+| 2026-12-16 | S-009-fix1 | Sonnet | 1 | completed | S-010 のワーカーが発見：subscribe の固定チャンネル名で複数 useSnapshot 時に画面が真っ白になるバグ→呼び出しごとに一意な名前に。355件 |
