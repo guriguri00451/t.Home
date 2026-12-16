@@ -30,15 +30,16 @@ export function isDuplicateError(error: DbErrorLike): boolean {
 
 /**
  * DB のエラーを Repository の契約（architecture.md 10）のエラーに変換する。
- * 重複は既存 log を取り直して DuplicateLogError にする。取り直せない（消えた・見えない）ときは
- * 呼び出し側が再試行できるよう、元のエラーをそのまま返す。
+ * 重複は既存 log を取り直して DuplicateLogError にする（recordLog 専用。findExistingLog を渡したときだけ）。
+ * findExistingLog が null の書き込み（payouts など）では、23505 が出ても DuplicateLogError にしない。
+ * 取り直せない（消えた・見えない）ときは呼び出し側が再試行できるよう、元のエラーをそのまま返す。
  * 契約外のエラー（通信断・想定外の制約違反）は message を保った Error にして素通しする。
  */
 export async function toRepositoryError(
   error: DbErrorLike,
-  findExistingLog: () => Promise<Log | null>,
+  findExistingLog: (() => Promise<Log | null>) | null,
 ): Promise<Error> {
-  if (isDuplicateError(error)) {
+  if (findExistingLog && isDuplicateError(error)) {
     const existing = await findExistingLog()
     if (existing) return new DuplicateLogError(existing)
     return new Error(`重複を検知しましたが既存の記録を取得できませんでした: ${error.message ?? ''}`)
