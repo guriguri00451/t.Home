@@ -1,6 +1,9 @@
 begin;
 select plan(61);
 
+-- trigger（S-004）の日付範囲を固定する（postgres 接続だけが app.today を使える）。2026-12-02〜09 の記録が範囲内になる
+select set_config('app.today', '2026-12-09', true);
+
 -- 登場人物（seed の世帯 b1: mama=親, taro/hanako=子）に加えて、別世帯と無効化された親を作る
 --   x_parent : 別世帯 f001 の親   / dead_parent : b1 の親だが is_active = false
 insert into auth.users (id, instance_id, aud, role, email) values
@@ -91,22 +94,24 @@ select is(pg_temp.affected($$update households set other_amount_yen = 9999$$), 0
 select is(pg_temp.affected($$delete from households$$), 0, '子: households を delete できない');
 select is(pg_temp.affected($$update members set color = '#123456', emoji = '🐱' where id = '00000000-0000-0000-0000-0000000000c2'$$), 1, '子: 自分の members 行（color / emoji）は更新できる');
 select is(pg_temp.affected($$update members set color = '#123456' where id = '00000000-0000-0000-0000-0000000000c3'$$), 0, '子: 他人の members 行は更新できない');
-select throws_like($$update members set role = 'parent' where id = '00000000-0000-0000-0000-0000000000c2'$$, 'new row violates row-level security policy%', '子: 自分を親に昇格できない');
+-- 列の制限は trigger（S-004）が RLS より先に 'forbidden' で弾く（RLS の role = 'child' は二重の防御として残る）
+select throws_ok($$update members set role = 'parent' where id = '00000000-0000-0000-0000-0000000000c2'$$, 'P0001', 'forbidden', '子: 自分を親に昇格できない');
 select throws_like($$insert into payouts (household_id, member_id, month, amount_yen, paid_by) values ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c2', '2026-10-01', 1, '00000000-0000-0000-0000-0000000000c2')$$, 'new row violates row-level security policy%', '子: payouts を insert できない');
 
-select throws_like($$insert into logs (household_id, member_id, chore_id, log_date, amount_yen, status, reviewed_by)
+-- 子が approved / 承認印付き / rejected を送っても、trigger（S-004）が pending・承認印なしに書き換える（RLS の check は書き換え後の値で通る）
+select lives_ok($$insert into logs (household_id, member_id, chore_id, log_date, amount_yen, status, reviewed_by)
   values ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000d2', '2026-12-06', 99999, 'approved', '00000000-0000-0000-0000-0000000000c1')$$,
-  'new row violates row-level security policy%', '子: require_approval=true の世帯で approved の log を insert できない');
-select throws_like($$insert into logs (household_id, member_id, chore_id, log_date, amount_yen, status, reviewed_by)
-  values ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000d2', '2026-12-06', 50, 'pending', '00000000-0000-0000-0000-0000000000c1')$$,
-  'new row violates row-level security policy%', '子: pending でも reviewed_by 付きでは insert できない');
-select throws_like($$insert into logs (household_id, member_id, chore_id, log_date, amount_yen, status)
-  values ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000d2', '2026-12-06', 50, 'rejected')$$,
-  'new row violates row-level security policy%', '子: rejected の log を insert できない');
+  '子: require_approval=true の世帯で approved を送っても insert は通る（pending に書き換わる）');
+select lives_ok($$insert into logs (household_id, member_id, chore_id, log_date, amount_yen, status, reviewed_by)
+  values ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000d2', '2026-12-05', 50, 'pending', '00000000-0000-0000-0000-0000000000c1')$$,
+  '子: reviewed_by 付きで送っても insert は通る（承認印は消える）');
+select lives_ok($$insert into logs (household_id, member_id, chore_id, log_date, amount_yen, status)
+  values ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000d2', '2026-12-04', 50, 'rejected')$$,
+  '子: rejected を送っても insert は通る（pending に書き換わる）');
 select is(pg_temp.affected($$delete from payouts$$), 0, '子: payouts を delete できない');
 select is(pg_temp.affected($$delete from duties$$), 0, '子: duties を delete できない');
-select throws_like($$update members set household_id = '00000000-0000-0000-0000-00000000f001' where id = '00000000-0000-0000-0000-0000000000c2'$$,
-  'new row violates row-level security policy%', '子: 自分の household_id を別世帯に付け替えられない');
+select throws_ok($$update members set household_id = '00000000-0000-0000-0000-00000000f001' where id = '00000000-0000-0000-0000-0000000000c2'$$,
+  'P0001', 'forbidden', '子: 自分の household_id を別世帯に付け替えられない');
 
 -- require_approval=false の世帯: 子の approved insert は RLS 上は通る（trigger が書き換える形と両立）。ただし他人名義は不可
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
