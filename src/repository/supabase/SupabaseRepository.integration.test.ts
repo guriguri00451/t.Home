@@ -30,27 +30,47 @@ interface Session {
   repo: SupabaseRepository
 }
 
-const SIGN_IN_TIMEOUT_MS = 30_000
+const SIGN_IN_TIMEOUT_MS = 60_000
+// 負荷時や reset 直後に auth が応答しないまま止まっても、1回の試行は必ず終わらせてリトライに回す
+const REQUEST_TIMEOUT_MS = 8_000
 const SIGN_IN_RETRY_INTERVAL_MS = 500
 
 // supabase db reset 直後は auth コンテナが再起動中で、API が応答しても一時的にサインインできないことがある。
 // 固定 sleep ではなく、成功するまで短い間隔でリトライし、時間切れなら最後のエラーを添えて失敗させる
+// このテストが張るすべての HTTP リクエストにタイムアウトを付ける（無いと応答待ちで永久にハングしうる）
+function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+  return fetch(input, { ...init, signal })
+}
+
 async function signIn(name: string): Promise<Session> {
-  const client = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } })
+  const client = createClient(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: fetchWithTimeout },
+  })
   const deadline = Date.now() + SIGN_IN_TIMEOUT_MS
   let lastMessage = ''
   while (Date.now() < deadline) {
     try {
       const { error } = await client.auth.signInWithPassword({ email: `${name}@kaji.invalid`, password: SEED_PASSWORD })
-      if (!error) return { client, repo: new SupabaseRepository(client) }
-      lastMessage = error.message
+      if (!error) {
+        // 発行直後のトークンを REST が「JWT issued at future」で拒否することがある（reset 直後・高負荷時の時計ずれ）。
+        // 読めるようになるまでを「サインイン完了」とする
+        const probe = await client.from('households').select('id').limit(1)
+        if (!probe.error && probe.data.length > 0) return { client, repo: new SupabaseRepository(client) }
+        lastMessage = probe.error?.message ?? 'households が空です（seed 未投入）'
+      } else {
+        lastMessage = error.message
+      }
     } catch (cause) {
       lastMessage = cause instanceof Error ? cause.message : String(cause)
     }
     await new Promise((resolve) => setTimeout(resolve, SIGN_IN_RETRY_INTERVAL_MS))
   }
   throw new Error(
-    `${name} で ${SIGN_IN_TIMEOUT_MS}ms 以内にサインインできませんでした（auth 未起動、または seed 未投入。supabase db reset 済みですか？）: ${lastMessage}`,
+    `[結合テストの準備に失敗] ${name} で ${SIGN_IN_TIMEOUT_MS}ms 以内にサインインできませんでした。` +
+      `auth が起動していない可能性があります。supabase db reset 後は数十秒待って再実行してください（seed 未投入の場合も同様）。最後のエラー: ${lastMessage}`,
   )
 }
 
