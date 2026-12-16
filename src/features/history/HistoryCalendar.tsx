@@ -42,56 +42,59 @@ export function HistoryCalendar({ snapshot, actor }: { snapshot: Snapshot; actor
         <IconButton icon={ChevronRight} label="翌月" className="btn-glass px-3" style={{ minHeight: 'var(--tap-height)' }} onClick={() => changeMonth(1)} />
       </nav>
 
-      <table className="w-full table-fixed border-collapse text-center" aria-label="カレンダー">
-        <thead>
-          <tr>
-            <th scope="col" className="w-6">
-              <span className="sr-only">週</span>
-            </th>
-            {WEEKDAY_LABELS.map((label) => (
-              <th key={label} scope="col" className="pb-1 text-xs font-normal text-neutral-500">{label}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {weeks.map((week) => {
-            const weekDates = week.filter((date): date is DateString => date !== null)
-            const isWeekSelected = selectedWeekKey === weekDates[0]
-            return (
-              <tr key={weekDates[0]}>
-                {/* カレンダーの左端から生えたタブに見せたいので、右側の角と枠線は持たせない */}
-                <td className="py-0.5 pl-0 pr-0">
-                  <button
-                    type="button"
-                    aria-label={`${formatDateRangeLabel(weekDates[0], weekDates[weekDates.length - 1])}の週を見る`}
-                    aria-pressed={isWeekSelected}
-                    className="h-full min-h-13 w-full rounded-l-md bg-neutral-100 text-lg leading-none text-neutral-400 aria-pressed:bg-[var(--accent)] aria-pressed:font-bold aria-pressed:text-white"
-                    onClick={() => setSelection({ kind: 'week', dates: weekDates })}
-                  >
-                    ・
-                  </button>
-                </td>
-                {week.map((date, dayIndex) => (
-                  <td key={dayIndex} className={`border border-neutral-200 p-0 align-top ${isWeekSelected ? 'bg-neutral-100' : ''}`}>
-                    {date && (
-                      <DayCell
-                        date={date}
-                        isToday={date === today}
-                        isSelected={selection.kind === 'day' && selection.date === date}
-                        duties={dutiesOnWeekday(snapshot.duties, snapshot.chores, weekdayOf(date))}
-                        logs={activeLogsByDate.get(date) ?? []}
-                        actorMemberId={snapshot.actorMemberId}
-                        membersById={membersById}
-                        onSelect={() => setSelection({ kind: 'day', date })}
-                      />
-                    )}
+      {/* body の通帳罫線がセル枠と同じ色で透けて読みにくいので、表は不透明な紙に載せる */}
+      <div className="rounded-xl border border-[var(--paper-line)] bg-[var(--card)] p-1.5 shadow-sm">
+        <table className="w-full table-fixed border-collapse text-center" aria-label="カレンダー">
+          <thead>
+            <tr>
+              <th scope="col" className="w-6">
+                <span className="sr-only">週</span>
+              </th>
+              {WEEKDAY_LABELS.map((label) => (
+                <th key={label} scope="col" className="pb-1 text-xs font-normal text-neutral-500">{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {weeks.map((week) => {
+              const weekDates = week.filter((date): date is DateString => date !== null)
+              const isWeekSelected = selectedWeekKey === weekDates[0]
+              return (
+                <tr key={weekDates[0]}>
+                  {/* カレンダーの左端から生えたタブに見せたいので、右側の角と枠線は持たせない */}
+                  <td className="py-0.5 pl-0 pr-0">
+                    <button
+                      type="button"
+                      aria-label={`${formatDateRangeLabel(weekDates[0], weekDates[weekDates.length - 1])}の週を見る`}
+                      aria-pressed={isWeekSelected}
+                      className="h-full min-h-13 w-full rounded-l-md bg-neutral-100 text-lg leading-none text-neutral-400 aria-pressed:bg-[var(--accent)] aria-pressed:font-bold aria-pressed:text-white"
+                      onClick={() => setSelection({ kind: 'week', dates: weekDates })}
+                    >
+                      ・
+                    </button>
                   </td>
-                ))}
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
+                  {week.map((date, dayIndex) => (
+                    <td key={dayIndex} className={`border border-neutral-200 p-0 align-top ${isWeekSelected ? 'bg-neutral-100' : ''}`}>
+                      {date && (
+                        <DayCell
+                          date={date}
+                          isToday={date === today}
+                          isSelected={selection.kind === 'day' && selection.date === date}
+                          duties={dutiesOnWeekday(snapshot.duties, snapshot.chores, weekdayOf(date))}
+                          logs={activeLogsByDate.get(date) ?? []}
+                          actorMemberId={snapshot.actorMemberId}
+                          membersById={membersById}
+                          onSelect={() => setSelection({ kind: 'day', date })}
+                        />
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
 
       {selection.kind === 'day' ? (
         <DayDetail key={selection.date} date={selection.date} today={today} snapshot={snapshot} actor={actor} />
