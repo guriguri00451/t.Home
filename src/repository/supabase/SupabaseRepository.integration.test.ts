@@ -338,6 +338,22 @@ describe('SupabaseRepository × local Supabase', () => {
       expect(isNotified()).toBe(true)
     }
 
+    it('own write calls own listener right after it succeeds, and a refetch from it already contains the write', async () => {
+      let refetched: Promise<Awaited<ReturnType<typeof mama.repo.getSnapshot>>> | null = null
+      const unsubscribe = mama.repo.subscribe(() => {
+        refetched = mama.repo.getSnapshot()
+      })
+      try {
+        const recorded = await mama.repo.recordLog({ choreId: DISHES_ID })
+        // Realtime を待たずに、書き込みの戻りの時点で listener が呼ばれている
+        expect(refetched).not.toBeNull()
+        expect((await refetched!).logs.some((log) => log.id === recorded.id)).toBe(true)
+      } finally {
+        unsubscribe()
+        await mama.client.removeAllChannels()
+      }
+    })
+
     it("a write by the parent calls the child's listener, and not after unsubscribe", async () => {
       let callCount = 0
       let notify: () => void = () => {}
