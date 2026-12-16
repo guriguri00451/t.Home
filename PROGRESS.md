@@ -26,3 +26,7 @@
 |---|---|---|---|---|---|
 | 2026-12-16 | S-001 | Sonnet | 1 | completed | docs 更新。spec の依頼記述が3章以外にも残っていたため追加依頼で掃除。管理画面セグメントを実コードの3つに修正。279件・build合格 |
 | 2026-12-16 | (準備) | 指示役 | - | done | @supabase/supabase-js を統合ブランチで先に追加（S-007/S-008 の package.json 衝突回避） |
+| 2026-12-16 | S-008 | Sonnet | 1 | completed | SupabaseRepository 読み取り・購読・エラー変換。307件 |
+| 2026-12-16 | S-007 | Sonnet | 1,2 | needs-human-review | auth/login 合格・325件。375px(iframe)で確認、崩れなし。人間確認：ログイン画面の見た目 |
+| 2026-12-16 | S-002 | Sonnet | 1 | completed | schema+seed+pgTAP 12件。ローカル Supabase のポートを 544xx に変更（別プロジェクトと衝突回避）。seed: mama/taro/hanako@kaji.invalid / local-pass-1234 |
+| 2026-12-16 | S-009 | Sonnet | 1 | completed | 書き込み実装。349件。RPC 契約：approve_logs(ids)、mark_paid(member_id, month, resolution) は payouts 行を返す前提→S-005 で合わせる |
