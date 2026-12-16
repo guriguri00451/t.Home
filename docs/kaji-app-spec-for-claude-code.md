@@ -111,41 +111,23 @@ Supabase（Postgres）用。マイグレーションSQLを `supabase/migrations/
 | icon | text | 絵文字（🧺 / 🍽️ / 🧹 / ✨） |
 | sort_order | int | |
 | is_active | boolean | default true（削除ではなく無効化。過去のlogsが参照するため物理削除しない） |
+| schedule | jsonb nullable | いつやる家事か。`{kind:'daily'}` / `{kind:'weekly', weekdays}` / `{kind:'monthly', day}` / `{kind:'once', date}`。null＝決まっていない。形は check 制約か trigger で検査（`isValidSchedule` と同じ）。予定表示用で、金額・記録ルールには影響しない（once だけ重複判定に効く。下記） |
 
-初期データ：家事3つ（洗濯🧺 / 食器洗い🍽️ / 掃除🧹、各50円）。
+金額の列は持たない。記録の金額は世帯設定（`households.own_duty_amount_yen` / `other_amount_yen`）と当番表（`duties`）で決まる。家事の追加・変更（`schedule` を含む）は親だけで、子には `chores` の書き込み権限を与えない。
 
-### requests（親からのお願い）
+初期データ：家事3つ（洗濯🧺 / 食器洗い🍽️ / 掃除🧹）。
+
+### duties（曜日ごとの当番表）
 
 | カラム | 型 | 備考 |
 |---|---|---|
 | id | uuid PK | |
 | household_id | uuid FK | |
-| created_by | uuid FK members | 依頼した親 |
-| assignee_id | uuid FK members nullable | 指名先。null なら「誰でも」（早い者勝ち） |
-| title | text | 例：「お風呂掃除」 |
-| note | text nullable | 補足 |
-| reward_yen | int | 依頼時点で固定。check (reward_yen >= 0) |
-| due_date | date nullable | 期限 |
-| status | text | `open` / `reported` / `done` / `cancelled` |
-| claimed_by | uuid FK members nullable | 完了報告した子 |
-| created_at | timestamptz | |
+| chore_id | uuid FK chores | |
+| weekday | int | 0=日 … 6=土（JST）。check (weekday between 0 and 6) |
+| member_id | uuid FK members | 当番の人 |
 
-状態遷移：
-
-```
-open ──(子が完了報告)──▶ reported ──(親が承認)──▶ done
-  │                        │
-  │                        └─(親が差し戻し)──▶ open
-  └─(親が取り下げ)──▶ cancelled
-```
-
-- 子が完了報告した瞬間、`logs` に `request_id=<依頼id>, chore_id=null, status='pending', amount_yen=reward_yen` を1件作り、`requests.status='reported'` にする
-- 親が承認すると log が `approved`、request が `done`。差し戻しは log を `rejected`、request を `open` に戻す
-- 子が報告を取り消す（自分の `pending` を消す）と、request を `open` に戻す
-- 親が履歴から承認済みの依頼記録を取り消す（`rejected`）と、request は `cancelled` にする（終わった依頼を再び募集に戻すのは不自然なため）
-- **logs と requests を同時に変える操作は、Postgres 関数（RPC）で1トランザクションにまとめる**：`report_request` / `cancel_report` / `review_log`（承認・却下。依頼経由なら request も更新）。クライアントから2回に分けて書くと、片方だけ成功したときに「reported なのに log が無い」状態が残る。子に `requests` の直接 update 権限は与えない
-- `assignee_id` 指定ありの依頼は、指名された子だけが報告できる（RLSとUI両方）
-- 期限切れは自動処理せず、一覧で「期限切れ」と表示するだけ（親が手動で取り下げ）
+`unique (chore_id, weekday)`（同じ家事・同じ曜日に当番は1人。当番なしは行を持たない）。新たに割り当てられるのは有効な（`is_active`）メンバーだけ（trigger）。当番表は親だけが変えられる。記録の金額は `log_date` の曜日の当番で決まる（`amountForLog`）。
 
 ### logs（家事の記録）
 
@@ -154,8 +136,7 @@ open ──(子が完了報告)──▶ reported ──(親が承認)──▶ 
 | id | uuid PK | |
 | household_id | uuid FK | |
 | member_id | uuid FK | やった人 |
-| chore_id | uuid FK nullable | 依頼経由の記録は null |
-| request_id | uuid FK requests nullable | 依頼経由の記録のみ |
+| chore_id | uuid FK chores | not null |
 | log_date | date | 家事をした日（Asia/Tokyo基準） |
 | amount_yen | int | 記録時点の金額をスナップショット保存（後で単価を変えても過去分は変わらない） |
 | status | text | `pending` / `approved` / `rejected`。default `pending` |
@@ -164,8 +145,6 @@ open ──(子が完了報告)──▶ reported ──(親が承認)──▶ 
 | reject_reason | text nullable | 却下・取り消し時の理由（任意） |
 | note | text nullable | 自由メモ（任意） |
 | created_at | timestamptz | |
-
-`check (chore_id is not null or request_id is not null)` を付ける。
 
 ### 重複防止（最重要）
 
@@ -177,13 +156,9 @@ DB制約で保証すること。アプリ側のチェックだけに頼らない
 create unique index logs_chore_day_unique
   on logs (household_id, log_date, chore_id)
   where status <> 'rejected';
-
--- 依頼は1件につき有効な記録1つまで。
--- chore_id が null の行（依頼経由）は上のindexの対象外になるため、別に保証する。
-create unique index logs_request_unique
-  on logs (request_id)
-  where request_id is not null and status <> 'rejected';
 ```
+
+**「1回だけ」（`schedule.kind = 'once'`）の家事**は日付を問わず有効な記録1件まで。これは unique index では表せないので trigger で検査する。同時に記録された2件が両方通らないよう、trigger は `chores` の該当行を `for update` でロックしてから既存の記録を数える。
 
 重複でinsertが失敗した場合は、エラー表示ではなく「今日の洗濯は○○がやったよ」（既存が確認待ちなら「（確認待ち）」付き）と既存の記録を表示して、画面を最新状態にすること。
 
@@ -191,10 +166,11 @@ create unique index logs_request_unique
 
 アプリ側のチェックだけに頼らず、DBのtriggerで次を保証する。
 
-- **金額の改ざん防止**：すべてのinsertで `amount_yen` を、やった人と記録日（`log_date` の曜日）の当番表から決めた世帯設定の額（当番なら `own_duty_amount_yen`、それ以外は `other_amount_yen`。依頼経由なら `requests.reward_yen`）に強制上書きする。親も例外にしない（任意額の記録はスナップショット方針と「金額は当番表と世帯設定で決まる」前提を崩すため。特別な報酬はお願いで出す）
+- **金額の改ざん防止**：すべてのinsertで `amount_yen` を、やった人と記録日（`log_date` の曜日）の当番表から決めた世帯設定の額（当番なら `own_duty_amount_yen`、それ以外は `other_amount_yen`）に強制上書きする。親も例外にしない（任意額の記録はスナップショット方針と「金額は当番表と世帯設定で決まる」前提を崩すため。特別な報酬は扱わない）
 - **記録日の範囲**：`log_date` は「JSTの今日」から過去7日以内。未来日・8日以上前は拒否する。クライアント送信値なので、ドメイン層のチェックだけだとAPI直叩きで任意の日付を入れられる
-- 子による `chores` の insert / update は拒否する（金額・頻度・有効/無効は親だけが決める）
-- **子が変えてよい列の制限**：`members` は `color` / `emoji` のみ、`chores` は `name` / `icon` / `is_active` / `sort_order` のみ。RLS は行単位でしか絞れないので、列の制限は trigger（`OLD` と `NEW` の比較）で行う
+- **子が変えてよい列の制限**：`members` は `color` / `emoji` のみ。RLS は行単位でしか絞れないので、列の制限は trigger（`OLD` と `NEW` の比較）で行う（`chores` は子に書き込み権限自体がない）
+- **世帯をまたぐ参照の拒否**は trigger でなく複合 FK（`(household_id, id)`）で行う
+- trigger / RPC が落とすときのエラーの形は [architecture.md](./architecture.md) の「DBエラーの契約」を正とする
 - **支払い済みのロック**：`payouts` は (メンバー, 月) 単位なので、ロックも **そのメンバーのその月の logs** に効く（他のメンバーの同じ月は変更できる）。親が支払いを取り消すまで、承認・却下・追加・後付け・削除の全てを拒否する。払った額と履歴がズレるのを防ぐ
 - **最後の親の保護**：最後の `role='parent'` メンバーを子にする・無効化する更新を拒否する
 - **status の強制**：親のinsertは `approved`（`reviewed_by` = 本人）で保存する。`require_approval = false` の世帯では、子のinsertも `approved` で保存する
@@ -217,6 +193,7 @@ create unique index logs_request_unique
 
 - 全テーブルでRLS有効化。全テーブルで `household_id` が自世帯であることを前提条件にする
 - ヘルパー：`is_parent()` = ログインユーザーのmemberが `role='parent'`、`my_member_id()` = ログインユーザーのmember id
+  - どちらも**有効な（`is_active`）メンバーだけ**を返す（親が無効化したアカウントは、JWT が切れる前でも権限を失う）
   - どちらも `security definer` + `set search_path = public` で作る。`members` のポリシーから `members` を引くと、invoker 権限では RLS が再帰して `infinite recursion detected in policy` になる
 - `anon` には何も許可しない
 
@@ -225,15 +202,15 @@ create unique index logs_request_unique
 | households | select | 全操作 |
 | members | select。自分の color / emoji のみ update | 全操作 |
 | chores | select のみ | 全操作 |
+| duties | select のみ | 全操作 |
 | logs | select。insert は `member_id = my_member_id()` かつ `status='pending'` のみ。delete は自分の `pending` のみ | 全操作（insert時の `status='approved'` 可） |
-| requests | select のみ（報告・取り消しは RPC 経由） | 全操作 |
 | payouts | select | 全操作 |
 
 `status` や `reviewed_by` の更新は親のみ。子が自分の log を `approved` にできないことを必ずRLSで保証する。
 
 ### Realtime
 
-- `logs` / `requests` / `payouts` の変更を購読し、他の家族の操作が画面に自動反映されるようにする（親タブの承認待ちバッジも更新）
+- 6テーブル（`households` / `members` / `chores` / `duties` / `logs` / `payouts`）すべての変更を購読し、他の家族の操作が画面に自動反映されるようにする（親タブの承認待ちバッジも、親が変えた当番表・金額も子の画面に反映させるため）
 - イベントのペイロードで状態を差分更新せず、「再取得のきっかけ」としてだけ使う。DELETE イベントは主キーしか来ず、取りこぼしもあり得るため。アプリが前面に戻ったとき（`visibilitychange`）にも再取得する
 - デモモードでは購読なし（同一端末内のみ）
 
@@ -346,7 +323,7 @@ create unique index logs_request_unique
 7. 今月画面（集計、ランキング、支払いバッジ）
 8. 履歴画面（一覧、後付け記録、親の取り消し）
 9. 設定画面
-10. SupabaseマイグレーションSQL、trigger、RLS、RPC、Realtime購読（`logs` / `requests` / `payouts`）、アカウント発行の Edge Function
+10. SupabaseマイグレーションSQL、trigger、RLS、RPC、Realtime購読（6テーブル）、アカウント発行の Edge Function
 11. README作成（下記）
 
 ### テスト（Vitest）
