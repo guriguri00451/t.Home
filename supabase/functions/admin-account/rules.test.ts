@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   authorize,
+  classifyCreateUserError,
   parseRequest,
   validatePassword,
   validateUsername,
@@ -89,5 +90,23 @@ describe('authorize', () => {
   })
   it('allows reset_password when target has user_id', () => {
     expect(authorize('reset_password', parent, hasAccount).ok).toBe(true)
+  })
+})
+
+describe('classifyCreateUserError', () => {
+  it('treats email_exists as username_taken', () => {
+    expect(classifyCreateUserError({ code: 'email_exists' })).toBe('username_taken')
+  })
+  it('treats user_already_exists as username_taken', () => {
+    expect(classifyCreateUserError({ code: 'user_already_exists' })).toBe('username_taken')
+  })
+  it('treats weak_password as weak_password', () => {
+    expect(classifyCreateUserError({ code: 'weak_password' })).toBe('weak_password')
+  })
+  it('does not treat a bare 422 as duplicate', () => {
+    expect(classifyCreateUserError({ status: 422 } as { code?: string })).toBe('other')
+  })
+  it('returns other for null', () => {
+    expect(classifyCreateUserError(null)).toBe('other')
   })
 })

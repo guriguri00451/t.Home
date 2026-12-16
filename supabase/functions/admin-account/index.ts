@@ -1,7 +1,7 @@
 // Supabase Edge Function（Deno）。アカウント発行・パスワード再設定。
 // 判定ロジックは rules.ts に置き、ここは I/O（認証・DB・auth.admin）だけを担当する。
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { authorize, parseRequest, usernameToEmail, type MemberRow, type RuleErrorCode } from './rules.ts'
+import { authorize, classifyCreateUserError, parseRequest, usernameToEmail, type MemberRow, type RuleErrorCode } from './rules.ts'
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -9,7 +9,7 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
-type ErrorCode = RuleErrorCode | 'unauthorized' | 'username_taken' | 'internal_error'
+type ErrorCode = RuleErrorCode | 'unauthorized' | 'method_not_allowed' | 'username_taken' | 'internal_error'
 
 const STATUS_BY_CODE: Record<ErrorCode, number> = {
   invalid_request: 400,
@@ -17,6 +17,7 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   invalid_password: 400,
   invalid_member_id: 400,
   unauthorized: 401,
+  method_not_allowed: 405,
   forbidden: 403,
   already_has_account: 409,
   no_account: 409,
@@ -40,7 +41,7 @@ const INTERNAL_ERROR_MESSAGE = 'サーバーでエラーが起きました。し
 
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS })
-  if (req.method !== 'POST') return errorResponse('invalid_request', 'POST で呼び出してください')
+  if (req.method !== 'POST') return errorResponse('method_not_allowed', 'POST で呼び出してください')
 
   try {
     return await handle(req)
@@ -118,8 +119,12 @@ async function handle(req: Request): Promise<Response> {
     email_confirm: true,
   })
   if (createError || !created.user) {
-    if (isDuplicateUser(createError)) {
+    const kind = classifyCreateUserError(createError)
+    if (kind === 'username_taken') {
       return errorResponse('username_taken', 'このユーザー名はすでに使われています。別の名前にしてください')
+    }
+    if (kind === 'weak_password') {
+      return errorResponse('invalid_password', 'パスワードが弱すぎます。別のパスワードにしてください')
     }
     console.error('admin-account: createUser failed')
     return errorResponse('internal_error', INTERNAL_ERROR_MESSAGE)
@@ -141,9 +146,4 @@ async function handle(req: Request): Promise<Response> {
     return errorResponse('internal_error', INTERNAL_ERROR_MESSAGE)
   }
   return json({ ok: true }, 200)
-}
-
-function isDuplicateUser(error: { status?: number; code?: string; message?: string } | null): boolean {
-  if (!error) return false
-  return error.code === 'email_exists' || error.code === 'user_already_exists' || error.status === 422
 }

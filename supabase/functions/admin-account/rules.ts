@@ -99,3 +99,15 @@ export function authorize(
 }
 
 export const usernameToEmail = (username: string): string => `${username}@kaji.invalid`
+
+export type AuthCreateErrorKind = 'username_taken' | 'weak_password' | 'other'
+
+/**
+ * auth.admin.createUser のエラーを分類する。
+ * status 422 だけでは重複と断定できない（weak_password なども 422）ので、code だけで見る。
+ */
+export function classifyCreateUserError(error: { code?: string } | null | undefined): AuthCreateErrorKind {
+  if (error?.code === 'email_exists' || error?.code === 'user_already_exists') return 'username_taken'
+  if (error?.code === 'weak_password') return 'weak_password'
+  return 'other'
+}
