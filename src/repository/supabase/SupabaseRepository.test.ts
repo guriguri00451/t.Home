@@ -149,6 +149,18 @@ describe('SupabaseRepository', () => {
     expect(channel.subscribe).toHaveBeenCalledOnce()
   })
 
+  it('subscribe uses a distinct channel name per call and removes each channel on unsubscribe', () => {
+    const { client } = createMockClient()
+    const repo = new SupabaseRepository(client as never)
+    const unsubscribeFirst = repo.subscribe(() => {})
+    const unsubscribeSecond = repo.subscribe(() => {})
+    const [[firstName], [secondName]] = client.channel.mock.calls as unknown as [string][]
+    expect(firstName).not.toBe(secondName)
+    unsubscribeFirst()
+    unsubscribeSecond()
+    expect(client.removeChannel).toHaveBeenCalledTimes(2)
+  })
+
   it('subscribe calls the listener on a table change', () => {
     const { client, channel } = createMockClient()
     const listener = vi.fn()

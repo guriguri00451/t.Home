@@ -25,7 +25,11 @@ import type { SnapshotRows } from './rows'
 /** spec 3章：購読対象は6テーブル全部（親が当番表や金額を変えたときも子の画面に反映するため） */
 export const SUBSCRIBED_TABLES = ['households', 'members', 'chores', 'duties', 'logs', 'payouts'] as const
 
-const CHANNEL_NAME = 'kaji-changes'
+const CHANNEL_NAME_PREFIX = 'kaji-changes'
+
+// 同名チャンネルは Supabase が再利用し、subscribe() 後の .on() で例外になる。
+// useSnapshot が複数あると購読が重なるので、subscribe ごとに一意な名前にする
+let channelSequence = 0
 
 /** PostgREST が .single() で 0 行だったときのコード。RLS で見えない／存在しない更新対象がここに来る */
 const NO_ROWS_CODE = 'PGRST116'
@@ -61,7 +65,7 @@ export class SupabaseRepository implements Repository {
   }
 
   subscribe(listener: () => void): () => void {
-    let channel = this.client.channel(CHANNEL_NAME)
+    let channel = this.client.channel(`${CHANNEL_NAME_PREFIX}-${++channelSequence}`)
     for (const table of SUBSCRIBED_TABLES) {
       channel = channel.on('postgres_changes', { event: '*', schema: 'public', table }, () => listener())
     }
