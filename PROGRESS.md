@@ -38,3 +38,10 @@
 | 2026-12-16 | S-004 | Sonnet+Opus | 1,review | completed | triggers pgTAP 106件・全体179件。Opus 承認（MUST なし）。ワーカーが rls.test.sql を修正（子の approved insert は trigger が pending に書き換えて通る形に。前回の MUST は実攻撃で守られていると Opus が確認）。引き継ぎ：[S-005] mark_paid は対象行をロックしてから合計・insert。[保留] 最後の親・子の列制限は DB では forbidden（domain は last_parent/forbidden_column）。S-009 は domain 事前判定を先に呼ぶので UI のメッセージは出せる想定、S-012 で確認。[保留 COULD] 支払いロックを new の側にも掛ける（service_role 経路のみ） |
 | 2026-12-16 | S-005 | Sonnet+Opus | 1,review | completed | RPC+Realtime pgTAP 全体216件。Opus 承認（MUST なし）。SHOULD：mark_paid と同時の log insert で paid 判定が古いスナップショットのため額ずれ（2セッションで再現）→ 0003 の logs_before_insert に members の for key share を1行追加（Opus 提案）、手動で paid_locked になることを確認。approve_logs の ids 上限500、無効な親のテスト追加 |
 | 2026-12-16 | S-012 | Sonnet | 1 | completed | 結合テスト22件。db reset 直後に不安定→原因は JWT issued at future（時計ずれ）。サイン後に households を読めるまでリトライ＋全待ちにタイムアウト。リセット直後3回合格を指示役も確認。補足：npm test に --exclude 追加（integration を通常から除外）。SupabaseRepository は updateChore/updateMember/setAmountSettings の子の拒否で RepositoryError でなく domain の MemberRuleError を投げる（LocalRepository と同じ。UI 事前判定の想定どおり）。DB 契約のずれは無し |
+| 2026-12-16 | S-013 | Sonnet | 1 | completed | README の Supabase 手順。ポート・seed・環境変数・SQL（ワーカーがローカルで別世帯として実行確認）を指示役が実装と突き合わせて一致を確認。399件・build合格 |
+
+## 第3弾 完了時点（2026-12-16）
+- 統合ブランチ orch/kaji-supabase：S-001〜S-013 すべてマージ済み。npm test 399件・build・supabase test db(216件)・test:integration(22件) 合格
+- needs-human-review：S-007（ログイン画面）、S-010（起動切り替え）、S-011（設定画面のアカウント発行）
+- 未処置の軽微な点：設定画面の誘導文言「家事・金額」が実際のセグメント名「家事と金額」と違う（デモ版からの既存）／logs の支払いロックは update の new 側を見ない（service_role 経路のみ）／子の更新拒否は SupabaseRepository で MemberRuleError（Local と同じ）
+- 人間の作業 H-1〜H-5 は README のとおり（未実施）
