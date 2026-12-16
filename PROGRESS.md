@@ -45,3 +45,8 @@
 - needs-human-review：S-007（ログイン画面）、S-010（起動切り替え）、S-011（設定画面のアカウント発行）
 - 未処置の軽微な点：設定画面の誘導文言「家事・金額」が実際のセグメント名「家事と金額」と違う（デモ版からの既存）／logs の支払いロックは update の new 側を見ない（service_role 経路のみ）／子の更新拒否は SupabaseRepository で MemberRuleError（Local と同じ）
 - 人間の作業 H-1〜H-5 は README のとおり（未実施）
+
+## 反映の遅さの修正（2026-12-17、人間の実機報告）
+| 2026-12-17 | S-014 | Sonnet | 1 | completed | 原因：自分の書き込みで再取得の合図なし／getSnapshot が毎回 getUser／useSnapshot 8か所が別々に再取得。修正：書き込み直後に listener、getSession 化、取得の同時共有（世代管理。指示役が差分を読んで確認）、Realtime チャンネル共有＋150msデバウンス。計測 約600ms→約50ms。結合テスト23件 |
+| 2026-12-17 | S-015 | Sonnet | 1,2 | needs-human-review | 今日画面を楽観的 UI に（押した瞬間に完了カード、家事ごとの送信中、失敗で巻き戻し、実データ到着か4秒で破棄）。417件（.env.local を空にして実行）。375px 親/子は報告のみ採用。人間確認：実機で押した手触り。承認・却下・履歴の取り消しは未対応 |
+| 2026-12-17 | (修正中) | Sonnet | - | dispatched | .env.local があると auth.test が落ちる（テストが環境変数に依存）→ vite.config の test.env で空に。直るまで npm test は VITE_SUPABASE_URL= VITE_SUPABASE_ANON_KEY= を付けて実行 |
