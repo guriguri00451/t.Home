@@ -1,9 +1,10 @@
 import { ListTodo } from 'lucide-react'
 import { IconHeading } from '../../components/IconButton'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { amountForLog } from '../../domain/amounts'
 import { dutiesOnWeekday, weekdayOf } from '../../domain/duties'
-import type { Chore, DateString } from '../../domain/types'
+import { prepareLogInsert } from '../../domain/logRules'
+import type { Chore, DateString, Log } from '../../domain/types'
 import { useRepository, useSnapshot } from '../../hooks'
 import { DuplicateLogError } from '../../repository'
 import type { Snapshot } from '../../repository'
@@ -29,11 +30,43 @@ export function TodayScreen({ today }: Props = {}) {
   return <TodayBody snapshot={snapshot} today={today ?? toJstDateString(new Date())} />
 }
 
+const OPTIMISTIC_ID_PREFIX = 'optimistic-'
+/** 成功したのに実データが現れない場合に、楽観状態を捨てるまでの時間 */
+const FALLBACK_DISCARD_MS = 4000
+
+interface OptimisticLog {
+  log: Log
+  isSending: boolean
+}
+interface HiddenLog {
+  isSettled: boolean
+}
+
+function dropWhere<T>(record: Record<string, T>, shouldDrop: (key: string, value: T) => boolean): Record<string, T> {
+  const entries = Object.entries(record)
+  const kept = entries.filter(([key, value]) => !shouldDrop(key, value))
+  return kept.length === entries.length ? record : Object.fromEntries(kept)
+}
+
 function TodayBody({ snapshot, today }: { snapshot: Snapshot; today: DateString }) {
   const repository = useRepository()
-  const [isBusy, setIsBusy] = useState(false)
+  // 押した瞬間の見た目。通信が終わり実データが来たら捨てる
+  const [optimisticLogs, setOptimisticLogs] = useState<Record<string, OptimisticLog>>({})
+  // 取り消し中の log。実データから消えるまで隠す
+  const [hiddenLogs, setHiddenLogs] = useState<Record<string, HiddenLog>>({})
+  // 通信中の家事（同じ家事の二重タップ判定）。state だけだと同一 tick の連打をすり抜けるので ref でも持つ
+  const [sendingKeys, setSendingKeys] = useState<ReadonlySet<string>>(new Set())
+  const sendingKeysRef = useRef<Set<string>>(new Set())
   const [feedback, setFeedback] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    // 実データに追いついた楽観状態を捨てる（通信中のものは結果が出るまで残す）
+    const realLiveChoreIds = new Set(snapshot.logs.filter((log) => log.status !== 'rejected').map((log) => log.chore_id))
+    const realLogIds = new Set(snapshot.logs.filter((log) => log.status !== 'rejected').map((log) => log.id))
+    setOptimisticLogs((previous) => dropWhere(previous, (choreId, entry) => !entry.isSending && realLiveChoreIds.has(choreId)))
+    setHiddenLogs((previous) => dropWhere(previous, (logId, entry) => entry.isSettled && !realLogIds.has(logId)))
+  }, [snapshot])
 
   const actor = snapshot.members.find((member) => member.id === snapshot.actorMemberId)
   if (!actor) return <p role="alert" className="text-sm text-red-700">操作するメンバーが見つかりません</p>
@@ -49,7 +82,10 @@ function TodayBody({ snapshot, today }: { snapshot: Snapshot; today: DateString 
   const sortedChores = [...activeChores].sort((a, b) => a.sort_order - b.sort_order)
 
   const todayLogs = snapshot.logs.filter((log) => log.log_date === today)
-  const liveLogOf = (choreId: string) => todayLogs.find((log) => log.chore_id === choreId && log.status !== 'rejected')
+  const realLiveLogOf = (choreId: string) =>
+    todayLogs.find((log) => log.chore_id === choreId && log.status !== 'rejected' && !hiddenLogs[log.id])
+  // 実データがあればそれを優先する。無いあいだは楽観的な log を見せる
+  const liveLogOf = (choreId: string) => realLiveLogOf(choreId) ?? optimisticLogs[choreId]?.log
   const rejectedLogOf = (choreId: string) =>
     todayLogs.filter((log) => log.chore_id === choreId && log.status === 'rejected' && log.member_id === actor.id).at(-1)
   const todayDutyByChoreId = new Map(
@@ -70,43 +106,81 @@ function TodayBody({ snapshot, today }: { snapshot: Snapshot; today: DateString 
   const isComplete = sortedChores.length > 0 && sortedChores.every((chore) => liveLogOf(chore.id))
 
   const olderPendingLogs = snapshot.logs.filter(
-    (log) => log.status === 'pending' && log.member_id === actor.id && log.log_date !== today,
+    (log) => log.status === 'pending' && log.member_id === actor.id && log.log_date !== today && !hiddenLogs[log.id],
   )
   const choreNamesById = new Map(snapshot.chores.map((chore) => [chore.id, chore.name]))
   const choreIconsById = new Map(snapshot.chores.map((chore) => [chore.id, chore.icon]))
 
-  async function run(action: () => Promise<string | null>) {
-    setIsBusy(true)
+  /** 家事（または log）ごとに通信中を持つ。同じ key の二重実行だけ弾き、別の key は並行して走らせる */
+  async function run(key: string, handlers: { begin: () => void; rollback: () => void; commit: () => void }, action: () => Promise<string | null>) {
+    if (sendingKeysRef.current.has(key)) return
+    sendingKeysRef.current.add(key)
+    setSendingKeys(new Set(sendingKeysRef.current))
     setErrorMessage(null)
+    handlers.begin()
     try {
       setFeedback(await action())
+      handlers.commit()
     } catch (cause) {
+      handlers.rollback()
+      setFeedback(null)
       if (cause instanceof DuplicateLogError) {
         const name = namesById.get(cause.existing.member_id) ?? '誰か'
-        setFeedback(null)
         setErrorMessage(`${name}がやったよ`)
       } else {
-        setFeedback(null)
         setErrorMessage(cause instanceof Error ? cause.message : String(cause))
       }
     } finally {
-      setIsBusy(false)
+      sendingKeysRef.current.delete(key)
+      setSendingKeys(new Set(sendingKeysRef.current))
     }
   }
 
-  const recordChore = (choreId: string) =>
-    run(async () => {
-      const log = await repository.recordLog({ choreId, logDate: today })
-      if (log.status === 'pending') return '送信したよ！ 確認されるまで待ってね'
-      // 親はカード側の「+50円」で結果が分かるので、バナーは重複になるだけ
-      return isParent ? null : `承認されたよ +${formatYen(log.amount_yen)}`
+  const recordChore = (chore: Chore) => {
+    const now = new Date().toISOString()
+    // 金額と status はドメインの判定をそのまま借りる（既存 log・支払いは見ないので、重複などは Repository 側に任せる）
+    const prepared = prepareLogInsert({
+      actor, target: actor, household: snapshot.household, chore, logDate: today, today, now,
+      existingLogs: [], payouts: [], duties: snapshot.duties,
     })
-  const cancelLog = (logId: string) =>
-    run(async () => {
-      await repository.cancelLog(logId)
-      // カードが残りに戻るのが結果なので、バナーは出さない（お祝いの🎉が付いてしまうため）
-      return null
-    })
+    const choreId = chore.id
+    const optimistic: Log | null = prepared.ok ? { ...prepared.draft, id: `optimistic-${choreId}`, created_at: now } : null
+    return run(
+      choreId,
+      {
+        begin: () => optimistic && setOptimisticLogs((previous) => ({ ...previous, [choreId]: { log: optimistic, isSending: true } })),
+        rollback: () => setOptimisticLogs((previous) => dropWhere(previous, (id) => id === choreId)),
+        commit: () => {
+          setOptimisticLogs((previous) => (previous[choreId] ? { ...previous, [choreId]: { ...previous[choreId], isSending: false } } : previous))
+          // 実データが届かなかったときの保険
+          setTimeout(() => setOptimisticLogs((previous) => dropWhere(previous, (id) => id === choreId)), FALLBACK_DISCARD_MS)
+        },
+      },
+      async () => {
+        const log = await repository.recordLog({ choreId, logDate: today })
+        if (log.status === 'pending') return '送信したよ！ 確認されるまで待ってね'
+        // 親はカード側の「+50円」で結果が分かるので、バナーは重複になるだけ
+        return isParent ? null : `承認されたよ +${formatYen(log.amount_yen)}`
+      },
+    )
+  }
+  const cancelLog = (key: string, logId: string) =>
+    run(
+      key,
+      {
+        begin: () => setHiddenLogs((previous) => ({ ...previous, [logId]: { isSettled: false } })),
+        rollback: () => setHiddenLogs((previous) => dropWhere(previous, (id) => id === logId)),
+        commit: () => {
+          setHiddenLogs((previous) => (previous[logId] ? { ...previous, [logId]: { isSettled: true } } : previous))
+          setTimeout(() => setHiddenLogs((previous) => dropWhere(previous, (id) => id === logId)), FALLBACK_DISCARD_MS)
+        },
+      },
+      async () => {
+        await repository.cancelLog(logId)
+        // カードが残りに戻るのが結果なので、バナーは出さない（お祝いの🎉が付いてしまうため）
+        return null
+      },
+    )
   // 自分の当番を先頭に。それ以外は sort_order の順を保つ（sort は安定）。
   // 済んだかどうかでは並べ替えない：記録した瞬間にカードが動くと、続けてタップしたとき別の家事を押してしまうため
   const orderedChores = [...sortedChores].sort(
@@ -154,8 +228,8 @@ function TodayBody({ snapshot, today }: { snapshot: Snapshot; today: DateString 
                 actorId={actor.id}
                 actorIsParent={isParent}
                 recorderName={namesById.get(log.member_id)}
-                isBusy={isBusy}
-                onCancel={cancelLog}
+                isSending={log.id.startsWith(OPTIMISTIC_ID_PREFIX)}
+                onCancel={(logId) => void cancelLog(chore.id, logId)}
               />
             )
           }
@@ -171,8 +245,8 @@ function TodayBody({ snapshot, today }: { snapshot: Snapshot; today: DateString 
               isHighlight={duty?.isMine}
               warning={rejectedLog && `却下されました${rejectedLog.reject_reason ? `：${rejectedLog.reject_reason}` : ''}。もう一度記録できます`}
               ariaLabel={`${chore.name}を記録する（${formatYen(amountOf(chore.id))}）`}
-              isBusy={isBusy}
-              onPress={() => void recordChore(chore.id)}
+              isSending={sendingKeys.has(chore.id)}
+              onPress={() => void recordChore(chore)}
             />
           )
         })}
@@ -184,8 +258,7 @@ function TodayBody({ snapshot, today }: { snapshot: Snapshot; today: DateString 
             status={`${log.log_date.slice(5).replace('-', '/')} ・ 確認待ち`}
             amountYen={log.amount_yen}
             isPending
-            onCancel={() => void cancelLog(log.id)}
-            isBusy={isBusy}
+            onCancel={() => void cancelLog(log.id, log.id)}
           />
         ))}
       </section>

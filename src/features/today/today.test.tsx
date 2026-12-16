@@ -1,7 +1,7 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RepositoryProvider } from '../../hooks'
-import { createRepository,SEED_CHILD_IDS, SEED_PARENT_ID } from '../../repository'
+import { createRepository, DuplicateLogError, SEED_CHILD_IDS, SEED_PARENT_ID } from '../../repository'
 import type { KeyValueStorage, Repository } from '../../repository'
 import { TodayScreen } from '.'
 
@@ -162,5 +162,105 @@ describe('今日画面', () => {
     await repositoryFor(SEED_PARENT_ID).approveLog(log.id)
     await screen.findByText('承認されたよ')
     expect(screen.queryByRole('button', { name: '取り消す' })).not.toBeInTheDocument()
+  })
+
+  describe('楽観的な反映', () => {
+    type RecordLog = Repository['recordLog']
+    type CancelLog = Repository['cancelLog']
+
+    /** recordLog / cancelLog だけ差し替えた Repository で画面を出す */
+    function setupWith(actorMemberId: string, overrides: { recordLog?: RecordLog; cancelLog?: CancelLog }) {
+      const real = createRepository({ actorMemberId, storage: memoryStorage(), clock })
+      const repository: Repository = Object.assign(Object.create(real) as Repository, overrides)
+      render(
+        <RepositoryProvider repository={repository}>
+          <TodayScreen today={TODAY} />
+        </RepositoryProvider>,
+      )
+      return { real }
+    }
+    const never = <T,>() => new Promise<T>(() => {})
+
+    it('recordLog が返らなくても、タップ直後に確認待ちのカードが出る（子）', async () => {
+      setupWith(CHILD_A, { recordLog: () => never() })
+      await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+      const card = screen.getByTestId('chore-card-chore-family-1')
+      expect(within(card).getByText(/確認待ち/)).toBeInTheDocument()
+      expect(within(card).getByText('送信中…')).toBeInTheDocument()
+    })
+
+    it('recordLog が返らなくても、タップ直後に +金額 のカードが出る（親）', async () => {
+      setupWith(SEED_PARENT_ID, { recordLog: () => never() })
+      await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+      expect(within(screen.getByTestId('chore-card-chore-family-1')).getByText('+50円')).toBeInTheDocument()
+    })
+
+    it('通信中でも別の家事は押せて、2つ目の recordLog も呼ばれる', async () => {
+      const recordLog = vi.fn<RecordLog>(() => never())
+      setupWith(CHILD_A, { recordLog })
+      await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+      const [next] = screen.getAllByRole('button', { name: /を記録する/ })
+      expect(next).toBeEnabled()
+      await userEvent.click(next)
+      expect(recordLog).toHaveBeenCalledTimes(2)
+    })
+
+    it('同じ家事を連打しても recordLog は1回', async () => {
+      const recordLog = vi.fn<RecordLog>(() => never())
+      setupWith(CHILD_A, { recordLog })
+      const button = await screen.findByRole('button', { name: /洗濯を記録する/ })
+      await userEvent.dblClick(button)
+      expect(recordLog).toHaveBeenCalledTimes(1)
+    })
+
+    it('recordLog が失敗したら元の未完了カードに戻ってエラーが出る', async () => {
+      setupWith(CHILD_A, { recordLog: () => Promise.reject(new Error('通信に失敗しました')) })
+      await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('通信に失敗しました')
+      expect(screen.getByRole('button', { name: /洗濯を記録する/ })).toBeInTheDocument()
+      expect(screen.queryByTestId('chore-card-chore-family-1')).not.toBeInTheDocument()
+    })
+
+    it('DuplicateLogError なら巻き戻して「○○がやったよ」を出す', async () => {
+      const real = createRepository({ actorMemberId: CHILD_A, storage: memoryStorage(), clock })
+      const other = createRepository({ actorMemberId: CHILD_B, storage: memoryStorage(), clock })
+      const existing = await other.recordLog({ choreId: 'chore-family-1' })
+      // 重複を返す Repository で、画面は他人の記録をまだ知らない状況
+      const duplicate: Repository = Object.assign(Object.create(real) as Repository, {
+        recordLog: () => Promise.reject(new DuplicateLogError(existing)),
+      })
+      render(
+        <RepositoryProvider repository={duplicate}>
+          <TodayScreen today={TODAY} />
+        </RepositoryProvider>,
+      )
+      await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('メンバー3がやったよ')
+      expect(screen.queryByTestId('chore-card-chore-family-1')).not.toBeInTheDocument()
+    })
+
+    it('cancelLog が返らなくても、押した瞬間に未完了へ戻る', async () => {
+      setupWith(CHILD_A, { cancelLog: () => never() })
+      await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+      await userEvent.click(await screen.findByRole('button', { name: '取り消す' }))
+      expect(screen.getByRole('button', { name: /洗濯を記録する/ })).toBeInTheDocument()
+      expect(screen.queryByTestId('chore-card-chore-family-1')).not.toBeInTheDocument()
+    })
+
+    it('cancelLog が失敗したら完了に戻ってエラーが出る', async () => {
+      setupWith(CHILD_A, { cancelLog: () => Promise.reject(new Error('取り消せませんでした')) })
+      await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+      await userEvent.click(await screen.findByRole('button', { name: '取り消す' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('取り消せませんでした')
+      expect(await screen.findByTestId('chore-card-chore-family-1')).toBeInTheDocument()
+    })
+
+    it('実データが来たら楽観状態は捨てられ、カードは1枚だけになる', async () => {
+      setup(CHILD_A)
+      await userEvent.click(await screen.findByRole('button', { name: /洗濯を記録する/ }))
+      await waitFor(() => expect(screen.queryByText('送信中…')).not.toBeInTheDocument())
+      expect(screen.getAllByTestId('chore-card-chore-family-1')).toHaveLength(1)
+      expect(screen.getAllByText(/確認待ち/)).toHaveLength(1)
+    })
   })
 })
