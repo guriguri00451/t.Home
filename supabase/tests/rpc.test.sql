@@ -1,7 +1,7 @@
 -- RPC（20261216000004_rpc_realtime.sql）のテスト。
 -- 世帯 b1（seed）: mama(c1)=親, taro(c2)・hanako(c3)=子。当番表なしなので postgres が入れた log の金額は一律 50 円。
 begin;
-select plan(32);
+select plan(37);
 
 create function pg_temp.u(suffix text) returns uuid language sql as
   $$ select ('00000000-0000-0000-0000-0000000000' || suffix)::uuid $$;
@@ -71,6 +71,7 @@ values (pg_temp.u('b1'), pg_temp.u('c2'), '2026-07-01', 0, pg_temp.u('c1'));
 select pg_temp.add_log(pg_temp.u('c2'), pg_temp.u('d1'), '2026-08-01', 'pending') as open_month_pending \gset
 select pg_temp.add_log(pg_temp.u('c2'), pg_temp.u('d2'), '2026-08-01', 'approved') as already_approved \gset
 select pg_temp.add_log(pg_temp.u('c2'), pg_temp.u('d3'), '2026-08-02', 'pending') as extra_pending \gset
+select pg_temp.add_log(pg_temp.u('c2'), pg_temp.u('d3'), '2026-08-03', 'pending') as limit_pending \gset
 
 -- 権限・publication ----------------------------------------------------------
 select ok(not has_function_privilege('anon', 'approve_logs(uuid[])', 'execute'), 'anon は approve_logs を実行できない');
@@ -85,6 +86,15 @@ select is(
 select pg_temp.as_anon();
 select throws_ok(format('select approve_logs(array[%L]::uuid[])', :'b_pending1'), '42501', null, 'anon が approve_logs を呼ぶと permission denied');
 select throws_ok(format('select mark_paid(%L, %L, null)', pg_temp.u('c2'), '2026-10-01'), '42501', null, 'anon が mark_paid を呼ぶと permission denied');
+
+-- 無効化された親は呼べない
+select pg_temp.as_system();
+update members set is_active = false where id = pg_temp.u('c1');
+select pg_temp.as_user(pg_temp.u('a1'));
+select throws_ok(format('select approve_logs(array[%L]::uuid[])', :'b_pending1'), 'P0001', 'forbidden', '無効な親の approve_logs は forbidden');
+select throws_ok(format('select mark_paid(%L, %L, null)', pg_temp.u('c2'), '2026-10-01'), 'P0001', 'forbidden', '無効な親の mark_paid は forbidden');
+select pg_temp.as_system();
+update members set is_active = true where id = pg_temp.u('c1');
 
 -- 子は呼べない -------------------------------------------------------------------
 select pg_temp.as_user(pg_temp.u('a2'));
@@ -110,6 +120,9 @@ select is(pg_temp.status_of(:'open_month_pending'::uuid) || '/' || pg_temp.statu
   || '/' || (select reviewed_by::text from logs where id = :'extra_pending'::uuid),
   'approved/approved/' || pg_temp.u('c1')::text, '成功すると全件 approved・reviewed_by は呼び出し元');
 
+select lives_ok(format('select approve_logs(array(select %L::uuid from generate_series(1, 500)))', :'limit_pending'), 'ids が500件ちょうどなら受け付ける（重複は畳まれる）');
+select throws_ok(format('select approve_logs(array(select gen_random_uuid() from generate_series(1, 501)))'), 'P0001', 'invalid_input', 'ids が501件なら invalid_input');
+
 -- mark_paid ------------------------------------------------------------------
 select throws_ok(format('select mark_paid(%L, %L, null)', pg_temp.u('c2'), '2026-10-15'), 'P0001', 'invalid_input', '月初でない month は invalid_input');
 select throws_ok(format('select mark_paid(%L, %L, %L)', pg_temp.u('c2'), '2026-10-01', 'foo'), 'P0001', 'invalid_input', '不正な resolution は invalid_input');
@@ -130,6 +143,10 @@ select is(pg_temp.status_of(:'b_pending1'::uuid) || '/' || pg_temp.status_of(:'b
 -- C: まとめて却下
 select is((select amount_yen from mark_paid(pg_temp.u('c3'), '2026-11-01', 'reject_pending')), 50, 'reject_pending: 承認済みの 50 円だけ');
 select is(pg_temp.status_of(:'c_pending1'::uuid) || '/' || pg_temp.status_of(:'c_pending2'::uuid), 'rejected/rejected', 'reject_pending: pending が rejected になる');
+-- 支払い済みの月（taro 7月）への記録は paid_locked（mark_paid と同時の記録を待たせる for key share の後の判定）
+select pg_temp.as_system();
+select throws_ok(format('select pg_temp.add_log(%L, %L, %L, %L)', pg_temp.u('c2'), pg_temp.u('d3'), '2026-07-02', 'approved'), 'P0001', 'paid_locked', '支払い済みの月への insert は paid_locked');
+select pg_temp.as_user(pg_temp.u('a1'));
 -- 巻き込まれない（別世帯の行は RLS で見えないので postgres で読む）
 select pg_temp.as_system();
 select is(pg_temp.status_of(:'taro_dec_pending'::uuid) || '/' || pg_temp.status_of(:'hanako_oct_pending'::uuid) || '/' || pg_temp.status_of(:'other_household_log'::uuid),

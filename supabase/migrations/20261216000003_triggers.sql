@@ -125,6 +125,9 @@ begin
   if not chore.is_active or not target.is_active then
     raise exception 'inactive';
   end if;
+  -- mark_paid が members 行を for update でロックするので、支払い確定と同時の記録をここで待たせる。
+  -- 待った後の is_member_month_paid は新しい文なので、コミット済みの payout が見え、paid_locked になる
+  perform 1 from members where id = new.member_id for key share;
   if is_member_month_paid(new.member_id, new.log_date) then
     raise exception 'paid_locked';
   end if;

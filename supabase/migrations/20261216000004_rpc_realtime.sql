@@ -9,13 +9,15 @@
 create function approve_logs(ids uuid[]) returns void
 language plpgsql security invoker set search_path = public as $$
 declare
+  max_ids constant int := 500;
   v_ids uuid[];
   v_found int;
   v_not_pending int;
 begin
   if not is_parent() then raise exception 'forbidden'; end if;
   -- 空配列・null・null 要素入りは呼び出し側のバグ。黙って成功にしない
-  if ids is null or cardinality(ids) = 0 or array_position(ids, null) is not null then
+  -- 上限 max_ids は1回のロック・更新の大きさを抑えるため
+  if ids is null or cardinality(ids) = 0 or cardinality(ids) > max_ids or array_position(ids, null) is not null then
     raise exception 'invalid_input';
   end if;
   select array_agg(distinct i) into v_ids from unnest(ids) as i;
@@ -35,7 +37,8 @@ end $$;
 -- mark_paid -------------------------------------------------------------------
 -- 確認待ちの処理・承認済み合計・payout の insert を1トランザクションで行う。
 -- 同時に logs の insert・承認が走っても額と記録がずれないよう、対象メンバーの members 行を for update でロックする。
--- logs の insert は FK 検査で members 行に for key share を取るため、このロックと衝突して待たされる。
+-- logs の insert 側は logs_before_insert が同じ members 行に for key share を取って待ち、
+-- 待った後に支払い済み判定をやり直す（0003 参照）ので、支払い確定後の月には記録が入らず paid_locked になる。
 -- そのうえで対象月の logs も for update でロックし、承認・却下と合計の間に他の更新が割り込まないようにする。
 -- 合計は、ロックを取ったあとの SELECT（READ COMMITTED なので最新のコミット済みを見る）で計算する。
 create function mark_paid(member_id uuid, month date, resolution text) returns payouts
