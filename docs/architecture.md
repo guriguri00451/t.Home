@@ -52,7 +52,7 @@ unique index 違反（`logs_chore_day_unique`。「1回だけ」の家事は日�
 
 ### 8. 「お願い（requests）」は家事に一本化した
 1回きりの用事・単発の報酬は、家事の頻度「1回だけ（日付指定）」で表す。担当者の指名・引き受け・報告・完了の状態遷移は持たない（誰がやるかは当番表）。
-仕様書の requests テーブル・RPC は採用しない。頻度（`Chore.schedule`: daily / weekly / monthly / once）は予定表示用で、金額・記録ルールには影響しない。ただし once だけは「誰かがやったら終わり」として重複判定と今日の画面に効く。
+requests テーブル・RPC は持たない。頻度（`Chore.schedule`: daily / weekly / monthly / once）は予定表示用で、金額・記録ルールには影響しない。ただし once だけは「誰かがやったら終わり」として重複判定と今日の画面に効く。
 
 ### 9. 書き込みの経路（Supabase）
 Repository のメソッドと Supabase での実体の対応。複数テーブルにまたがるものだけ RPC にし、他は RLS / trigger の効く直接の insert / update / delete にする。
