@@ -20,23 +20,23 @@ interface TaskCardProps {
   /** 却下・差し戻しの理由など、カードの下に出す注意書き */
   warning?: string
   ariaLabel: string
-  isBusy: boolean
+  /** 取り消しなどの通信中。押せなくはせず、小さな表示だけ出す（二重タップは呼び出し側で無視する） */
+  isSending?: boolean
   onPress: () => void
 }
 
 /** 家事もお願いも、まだ誰もやっていないものはこの1種類のカードで見せる */
-export function TaskCard({ icon, title, amountYen, caption, isHighlight, warning, ariaLabel, isBusy, onPress }: TaskCardProps) {
+export function TaskCard({ icon, title, amountYen, caption, isHighlight, warning, ariaLabel, isSending, onPress }: TaskCardProps) {
   // 注意書きはボタンの中にあるが aria-label が読み上げ名を上書きするので、説明として別に結び付ける
   const warningId = useId()
   return (
     <div>
       <button
         type="button"
-        disabled={isBusy}
         onClick={onPress}
         aria-label={ariaLabel}
         aria-describedby={warning ? warningId : undefined}
-        className="glass-card flex w-full items-center gap-3 rounded-full py-1.5 pr-2 pl-1.5 text-left transition-transform duration-100 ease-out active:scale-[0.98] disabled:opacity-60"
+        className="glass-card flex w-full items-center gap-3 rounded-full py-1.5 pr-2 pl-1.5 text-left transition-transform duration-100 ease-out active:scale-[0.98]"
         style={{ minHeight: 'var(--tap-height)' }}
       >
         <span
@@ -53,10 +53,15 @@ export function TaskCard({ icon, title, amountYen, caption, isHighlight, warning
           )}
           {warning && <span id={warningId} className="text-xs font-bold text-red-700">{warning}</span>}
         </span>
+        {isSending && <SendingLabel />}
         <span className="coin-chip text-sm">{formatYen(amountYen)}</span>
       </button>
     </div>
   )
+}
+
+function SendingLabel() {
+  return <span className="text-xs text-[var(--ink-soft)]">送信中…</span>
 }
 
 interface DoneCardProps {
@@ -72,14 +77,15 @@ interface DoneCardProps {
   testId?: string
   onCancel?: () => void
   cancelLabel?: string
-  isBusy: boolean
+  /** 送信中の楽観表示。取り消しは実データが来るまで押せない（まだ id が仮のため） */
+  isSending?: boolean
 }
 
 /**
  * 記録済み。未完了の TaskCard と同じ形のまま、暗い色にして「もう済んだ」と分かるようにする。
  * 並びが変わっても形が揃っていれば、目が迷わない。
  */
-export function DoneCard({ icon, title, status, amountYen, isGain, isPending, testId, onCancel, cancelLabel, isBusy }: DoneCardProps) {
+export function DoneCard({ icon, title, status, amountYen, isGain, isPending, testId, onCancel, cancelLabel, isSending }: DoneCardProps) {
   return (
     <div
       data-testid={testId}
@@ -93,6 +99,7 @@ export function DoneCard({ icon, title, status, amountYen, isGain, isPending, te
         <span className="font-bold">{title}</span>
         <span className="text-xs">{status}</span>
       </span>
+      {isSending && <SendingLabel />}
       <span className="text-sm font-bold tabular-nums" style={isGain ? { color: 'var(--accent)' } : undefined}>
         {isGain ? '+' : ''}{formatYen(amountYen)}
       </span>
@@ -103,7 +110,7 @@ export function DoneCard({ icon, title, status, amountYen, isGain, isPending, te
           icon={Undo2}
           label={cancelLabel ?? '取り消す'}
           iconSize={18}
-          disabled={isBusy}
+          disabled={isSending}
           onClick={onCancel}
           className="glass-bubble rounded-full text-[var(--ink)]"
           style={{ minHeight: 40, minWidth: 40 }}
@@ -119,11 +126,11 @@ interface DoneChoreProps {
   actorId: string
   actorIsParent: boolean
   recorderName: string | undefined
-  isBusy: boolean
+  isSending?: boolean
   onCancel: (logId: string) => void
 }
 
-export function DoneChoreCard({ chore, log, actorId, actorIsParent, recorderName, isBusy, onCancel }: DoneChoreProps) {
+export function DoneChoreCard({ chore, log, actorId, actorIsParent, recorderName, isSending, onCancel }: DoneChoreProps) {
   const isMine = log.member_id === actorId
   const isPending = log.status === 'pending'
   // 子が戻せるのは自分の確認待ちだけ。親は自分の記録なら承認済みでも戻せる（Repository 側のルールと揃えている）
@@ -138,7 +145,7 @@ export function DoneChoreCard({ chore, log, actorId, actorIsParent, recorderName
       isGain={isMine && !isPending}
       isPending={isPending}
       onCancel={canUndo ? () => onCancel(log.id) : undefined}
-      isBusy={isBusy}
+      isSending={isSending}
     />
   )
 }
