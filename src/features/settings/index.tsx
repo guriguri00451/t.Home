@@ -9,6 +9,28 @@ import { MemberForm } from './MemberForm'
 import { ParentSections } from './ParentSections'
 
 export function SettingsScreen() {
+  // useSnapshot は Repository の通知でしか再取得しないが、アカウント発行は Edge Function 経由で
+  // Repository を通らない。key を変えて取り直させる（成功メッセージは親に持って残す）
+  const [reloadKey, setReloadKey] = useState(0)
+  const [notice, setNotice] = useState<string | null>(null)
+  return (
+    <SettingsLoader
+      key={reloadKey}
+      initialFeedback={notice}
+      onAccountChanged={(message) => {
+        setNotice(message)
+        setReloadKey((key) => key + 1)
+      }}
+    />
+  )
+}
+
+interface LoaderProps {
+  initialFeedback: string | null
+  onAccountChanged: (message: string) => void
+}
+
+function SettingsLoader({ initialFeedback, onAccountChanged }: LoaderProps) {
   const { snapshot, error } = useSnapshot()
   if (!snapshot) {
     return error ? (
@@ -17,13 +39,13 @@ export function SettingsScreen() {
       <p className="text-sm text-neutral-500">読み込み中…</p>
     )
   }
-  return <SettingsBody snapshot={snapshot} />
+  return <SettingsBody snapshot={snapshot} initialFeedback={initialFeedback} onAccountChanged={onAccountChanged} />
 }
 
-function SettingsBody({ snapshot }: { snapshot: Snapshot }) {
+function SettingsBody({ snapshot, initialFeedback, onAccountChanged }: LoaderProps & { snapshot: Snapshot }) {
   const repository = useRepository()
   const [isBusy, setIsBusy] = useState(false)
-  const [feedback, setFeedback] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<string | null>(initialFeedback)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const actor = snapshot.members.find((member) => member.id === snapshot.actorMemberId)
@@ -59,6 +81,7 @@ function SettingsBody({ snapshot }: { snapshot: Snapshot }) {
         <ParentSections
           household={snapshot.household}
           members={snapshot.members}
+          onAccountChanged={onAccountChanged}
           isBusy={isBusy}
           onSaveMember={(memberId, draft) => void run(() => repository.updateMember(memberId, draft), '保存したよ')}
           onAddMember={(draft) => void run(() => repository.addMember(draft), 'メンバーを追加したよ')}
